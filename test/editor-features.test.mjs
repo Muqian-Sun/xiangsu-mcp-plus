@@ -179,9 +179,11 @@ function setup({ active = true, packageAdds = 1, changed = false } = {}) {
       ExtensionManager: { host: { getAPI: (key) => (key === 'menuKey' ? { getEntityMenuConfig: () => ({ getConfig: (id) => configs[id] }) } : null) } },
     },
     [M.dynamic]: { DynamicMenuConfigInfo: { instance: dyn } },
-    [M.sceneOps]: {
-      createEntity: async (se, config, name) => {
-        assert.equal(se, sceneEditor);
+    [M.hierarchy]: {
+      addEntityIntoHierarchy: (config, targetProject, targetService) => {
+        assert.equal(targetProject, project);
+        assert.equal(targetService, service);
+        const name = i18n[config.displayKey] || config.displayKey;
         calls.created.push([config.id, name]);
         if (config.id !== 'Broken') sceneObjects.push(obj(name, group));
         return { name };
@@ -229,10 +231,23 @@ test('menu_list flattens the editor menu with translated names, marks cloud AI e
   assert.equal(lib.menuList({ query: 'AI 视频', details: true }).items[0].runtime_note, 'cloud_ai_runtime');
 });
 
-test('menu calls refuse to run when menu internals are missing', () => {
+test('menu details require hover internals while listing remains available', () => {
   const { lib, modules } = setup();
   delete modules[M.hover];
-  assert.throws(() => lib.menuList(), /INCOMPATIBLE_EDITOR: missing .*HoverTipsMap/);
+  assert.equal(lib.menuList().total, 10);
+  assert.throws(() => lib.menuList({ query: 'smokey', details: true }), /INCOMPATIBLE_EDITOR: missing .*HoverTipsMap/);
+});
+
+test('menu lists and package additions remain available without builtin creation', async () => {
+  const { lib, modules } = setup();
+  delete modules[M.hierarchy].addEntityIntoHierarchy;
+  assert.equal(lib.menuList().total, 10);
+  assert.equal((await lib.menuAdd({ menu_id: 'SausageLips' })).added_objects.length, 1);
+  await assert.rejects(lib.menuAdd({ menu_id: 'smokey' }), /INCOMPATIBLE_EDITOR: missing .*addEntityIntoHierarchy/);
+  assert.deepEqual(lib.selfCheck({ feature: 'menu' }).operations.menu, { list: true, preview: true, add_builtin: false, add_package: true });
+  assert.equal(lib.selfCheck({ feature: 'menu', operation: 'list' }).ok, true);
+  assert.throws(() => lib.selfCheck({ feature: 'menu', operation: 'typo' }), /UNKNOWN_OPERATION: menu.typo/);
+  assert.throws(() => lib.selfCheck({ operation: 'list' }), /UNKNOWN_OPERATION/);
 });
 
 test('menu_add reports the new top-level objects for builtin and package entries', async () => {

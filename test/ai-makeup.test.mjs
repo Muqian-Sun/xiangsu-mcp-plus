@@ -54,7 +54,7 @@ class FaceMaskComponentEditor {
   }
 }
 
-// Like 9.8.1: the pupil layer keeps the built-in iris at 0.8 whatever the panel asks for.
+// Like 9.9.1's native helper: the pupil editor starts with the default strengths and opacity enabled.
 class EyeColorComponentEditor {
   constructor(so) {
     this.sceneObject = so;
@@ -73,10 +73,10 @@ class EyeColorComponentEditor {
 const REGION = { rest: 0, eyepart: 1, eyelash: 2, lip: 3 };
 
 // A fake editor: the panel's manager, the cloud history and results, the downloader, the importer and a
-// scene whose 「面部面具」 group the manager's createCorrespondingEntity fills.
+// scene whose 「面部面具」 group the native createMakeupEntity helper fills.
 function setup(opts = {}) {
   const root = tmpdir('xs-aimakeup-');
-  const project = { path: path.join(root, 'proj'), resources: [] };
+  const project = { path: path.join(root, 'proj'), projectID: 'makeup-project', resources: [] };
   fs.mkdirSync(path.join(project.path, 'Assets'), { recursive: true });
   project.resourceManager = {
     getAllResources: () => project.resources,
@@ -123,7 +123,10 @@ function setup(opts = {}) {
       if (opts.previewThrows) throw Error('sharp failed');
       return opts.noPreview ? '' : PNG_URL;
     },
-    createCorrespondingEntity(s, res) {
+  };
+  const createMakeupEntity = (part, params, name, res, projectID) => {
+      assert.equal(projectID, 'makeup-project');
+      const s = { type: part, params: JSON.stringify(params), name };
       calls.created.push({ ...s, texture: path.basename(res.assetPath) });
       if (opts.noLayer === s.type) return bus.emit('assetAIVideoToast', '请求失败');
       let group = objects.find((o) => o.name === '面部面具' && !o.parent);
@@ -135,12 +138,12 @@ function setup(opts = {}) {
       if (opts.noComponent === s.type) return;
       const p = JSON.parse(s.params);
       comps.push(s.type === 'pupil' ? Object.assign(new EyeColorComponentEditor(so), { refuse: opts.pupilRefuses }) : new FaceMaskComponentEditor(so, { ...p, region: REGION[s.type], texture: res.mainObject }));
-    },
   };
   const status = (r) => r.status;
   const modules = {
     [M.assetsLibrary]: { AssetsLibrary: { getInstance: () => ({ aiMakeupManager: mgr }) } },
-    [M.aiMakeupManager]: { AIMakeupManager: { prototype: Object.fromEntries(['submitMakeupExtract', 'taskRecordToMessage', 'updateTaskProgress', 'ensurePartPreview', 'createCorrespondingEntity'].map((k) => [k, () => {}])) } },
+    [M.aiMakeupManager]: { AIMakeupManager: { prototype: Object.fromEntries(['submitMakeupExtract', 'taskRecordToMessage', 'updateTaskProgress', 'ensurePartPreview'].map((k) => [k, () => {}])) } },
+    [M.makeupEntity]: { createMakeupEntity },
     [M.aiMakeupConst]: { AIMakeupManagerScene: 'AIMakeUpPC', MakeupParts: PARTS, MakeupPartsIndex: INDEX },
     [M.aiEffectApi]: {
       queryAITaskHistories: async (req, flag) => {
@@ -410,12 +413,13 @@ test('ai_makeup_import fails loudly when a texture does not download, load or be
   }
 });
 
-test('ai_makeup calls refuse to run when the panel internals are missing', async () => {
+test('ai_makeup reads and submits remain available without the native import helper', async () => {
   const { lib, modules, calls, root } = setup();
-  delete modules[M.aiMakeupManager].AIMakeupManager.prototype.createCorrespondingEntity;
-  await assert.rejects(lib.aiMakeupSubmit({ image_path: file(root, 'ref.png') }), /INCOMPATIBLE_EDITOR: missing .*createCorrespondingEntity/);
-  await assert.rejects(lib.aiMakeupTasks({}), /INCOMPATIBLE_EDITOR/);
-  await assert.rejects(lib.aiMakeupImport({ task_id: 't1' }), /INCOMPATIBLE_EDITOR/);
+  delete modules[M.makeupEntity].createMakeupEntity;
+  assert.equal((await lib.aiMakeupTasks({})).items[0].task_id, 't1');
+  assert.equal((await lib.aiMakeupTask({ task_id: 't1' })).status, 'finished');
+  assert.equal((await lib.aiMakeupSubmit({ image_path: file(root, 'ref.png') })).task_id, 't-new');
+  await assert.rejects(lib.aiMakeupImport({ task_id: 't1' }), /INCOMPATIBLE_EDITOR: missing .*createMakeupEntity/);
   assert.equal(lib.selfCheck().features.aiMakeup, false);
-  assert.deepEqual([calls.history, calls.submit], [[], []]);
+  assert.deepEqual(calls.imported, []);
 });

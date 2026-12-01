@@ -28,9 +28,9 @@ function createSetup(opts = {}) {
         type: { data: 'Texture2D' },
         filePath: { data: 'Assets/Textures/diffuse.png' },
         properties: {
-          filterMode: { value: 'Bilinear', readonly: false },
-          sRGB: { value: true, readonly: false },
-          width: { value: 512, readonly: true },
+          filterMode: { type: 'Enum', value: 'Bilinear', readonly: false },
+          sRGB: { type: 'Boolean', value: true, readonly: false },
+          width: { type: 'Number', value: 512, readonly: true },
         },
       },
       {
@@ -39,8 +39,8 @@ function createSetup(opts = {}) {
         type: 'Material',
         filePath: 'Assets/Materials/skin.mat',
         properties: {
-          roughness: { value: 0.5, readonly: false },
-          shader: { value: 'Standard', readonly: true },
+          roughness: { type: 'Number', value: 0.5, readonly: false },
+          shader: { type: 'Enum', value: 'Standard', readonly: true },
         },
       },
     ]).map((a) => [a.guid?.data ?? a.guid, structuredClone(a)]),
@@ -68,17 +68,16 @@ function createSetup(opts = {}) {
       calls.push(['getAsset', guid]);
       return assets.get(guid) ? structuredClone(assets.get(guid)) : null;
     }
-    async setResourceProperties(guid, props) {
-      calls.push(['setResourceProperties', guid, structuredClone(props)]);
+    async setAsset(guid, props) {
+      calls.push(["setAsset", guid, structuredClone(props)]);
       if (opts.dropWrite) return { success: true };
       const target = assets.get(guid);
       if (!target) return { success: false, error: 'not found' };
-      for (const [k, v] of Object.entries(props)) {
-        if (target.properties[k] && typeof target.properties[k] === 'object' && 'value' in target.properties[k]) {
-          target.properties[k].value = v;
-        } else {
-          target.properties[k] = { value: v, readonly: false };
-        }
+      const fields = target.properties ?? target;
+      for (const { property, value } of props) {
+        assert.equal(value.type, fields[property].type);
+        if ('value' in fields[property]) fields[property].value = value.data;
+        else fields[property].data = value.data;
       }
       return { success: true };
     }
@@ -112,12 +111,9 @@ function createSetup(opts = {}) {
     }
   }
 
-  const sceneManager = {
-    findSceneObjectByGuid: (g) => {
-      calls.push(['findSceneObjectByGuid', g]);
-      return sceneObjects.get(g) ?? null;
-    },
-  };
+  const sceneManager = { mainScene: { service: { sceneEditor: {
+    getAllSceneObjectEditors: () => [...sceneObjects.values()].map(target => ({ guid: target.guid, target })),
+  } } } };
 
   const activeProject = { path: projectPath, sceneManager };
   const pm = {
@@ -134,6 +130,7 @@ function createSetup(opts = {}) {
       AssetPackageManager: {
         instance: {
           exportAsPrefabsPkg: async (objs, name, outDir) => {
+            for (const obj of objs) assert.equal(obj, sceneObjects.get(obj.guid), 'export receives the raw scene object, not its editor');
             calls.push(['exportAsPrefabsPkg', objs.map((o) => o.guid), name, outDir]);
             if (opts.exportErrorCode !== undefined) {
               return { errorCode: opts.exportErrorCode, message: 'export failed' };
@@ -155,8 +152,54 @@ function createSetup(opts = {}) {
     return modules[name];
   });
 
-  return { lib, calls, projectPath, assets, activeProject };
+  return { lib, calls, projectPath, assets, activeProject, modules };
 }
+
+test('asset reads, snapshots and package operations do not require resource writes', async () => {
+  const { lib, modules, calls } = createSetup();
+  delete modules[M.ehCommandManager].EHCommandManager.prototype.setAsset;
+  assert.equal((await lib.assetProperties({ action: 'list' })).count, 2);
+  assert.equal((await lib.assetProperties({ action: 'get', guid: 'guid-tex-1' })).guid, 'guid-tex-1');
+  assert.deepEqual((await lib.projectSnapshot({ action: 'list' })).snapshots, []);
+  assert.equal((await lib.projectSnapshot({ action: 'create' })).commit_id, 'commit-1');
+  assert.equal((await lib.assetPackage({ action: 'import_package', path: '/tmp/sample.ehpackage' })).result.imported, true);
+  assert.equal((await lib.assetPackage({ action: 'create_prefab', guid: 'so-1' })).result.prefabGuid, 'prefab-so-1');
+  assert.equal((await lib.assetPackage({ action: 'instantiate_prefab', guid: 'prefab-so-1' })).result.instanceGuid, 'inst-prefab-so-1');
+  assert.equal((await lib.assetPackage({ action: 'export_package', guids: ['so-1'], name: 'sample', out_dir: '/tmp' })).result.packagePath, '/tmp/sample.ehpackage');
+  await assert.rejects(lib.assetProperties({ action: 'set', guid: 'guid-tex-1', properties: { sRGB: false } }), /INCOMPATIBLE_EDITOR: missing .*setAsset/);
+  assert.equal(calls.some(c => c[0] === 'setAsset'), false);
+});
+
+test('snapshot listing and package export do not load the command manager', async () => {
+  const { lib, modules } = createSetup();
+  delete modules[M.ehCommandManager];
+  assert.deepEqual((await lib.projectSnapshot({ action: 'list' })).snapshots, []);
+  assert.equal((await lib.assetPackage({ action: 'export_package', guids: ['so-1'], name: 'sample', out_dir: '/tmp' })).result.packagePath, '/tmp/sample.ehpackage');
+  await assert.rejects(lib.projectSnapshot({ action: 'create' }), /INCOMPATIBLE_EDITOR/);
+});
+
+test('asset lookup by guid does not require the path listing command', async () => {
+  const { lib, modules } = createSetup();
+  delete modules[M.ehCommandManager].EHCommandManager.prototype.getAllAssets;
+  assert.equal((await lib.assetProperties({ action: 'get', guid: 'guid-tex-1' })).guid, 'guid-tex-1');
+  await assert.rejects(lib.assetProperties({ action: 'get', path: 'Assets/Textures/diffuse.png' }), /INCOMPATIBLE_EDITOR: missing .*getAllAssets/);
+  await assert.rejects(lib.assetProperties({ action: 'list' }), /INCOMPATIBLE_EDITOR/);
+});
+
+test('setAsset receives typed property updates from native serialized metadata', async () => {
+  const { lib, calls } = createSetup({ assets: [{
+    guid: { type: 'Guid', data: 'native-texture', readonly: true },
+    enableMipmap: { type: 'Boolean', data: false },
+    filterMin: { type: 'Enum', data: 'Linear', options: ['Nearest', 'Linear'] },
+  }] });
+  const result = await lib.assetProperties({ action: 'set', guid: 'native-texture', properties: { enableMipmap: true, filterMin: 'Nearest' } });
+  assert.deepEqual(calls.find(c => c[0] === 'setAsset'), ['setAsset', 'native-texture', [
+    { property: 'enableMipmap', value: { type: 'Boolean', data: true } },
+    { property: 'filterMin', value: { type: 'Enum', data: 'Nearest' } },
+  ]]);
+  assert.equal(result.asset.enableMipmap.data, true);
+  assert.equal(result.asset.filterMin.data, 'Nearest');
+});
 
 test('METHODS table registers all three WS-3 tools', () => {
   assert.deepEqual(assetops.METHODS, {
@@ -226,7 +269,7 @@ test('assetProperties set rejects invalid or readonly keys listing valid editabl
       return true;
     },
   );
-  assert.equal(calls.some((c) => c[0] === 'setResourceProperties'), false);
+  assert.equal(calls.some((c) => c[0] === "setAsset"), false);
 
   // Readonly property -> fail closed, list valid editable keys, never call setResourceProperties
   await assert.rejects(
@@ -237,7 +280,7 @@ test('assetProperties set rejects invalid or readonly keys listing valid editabl
       return true;
     },
   );
-  assert.equal(calls.some((c) => c[0] === 'setResourceProperties'), false);
+  assert.equal(calls.some((c) => c[0] === "setAsset"), false);
 
   // Valid write -> updates and passes readback
   const ok = await lib.assetProperties({

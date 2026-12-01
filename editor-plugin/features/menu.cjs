@@ -13,7 +13,7 @@ const MAX_MENU_PREVIEW = 8;
 
 const methods = {
   menuApi() {
-    this.ensureCompatible('menu');
+    this.ensureCompatible('menu', 'list');
     const ui = this.mod(M.orionui);
     const EF = this.mod(M.ef);
     return {
@@ -75,7 +75,8 @@ const methods = {
 
   async menuAdd({ menu_id }) {
     const entry = this.menuEntry(menu_id);
-    const { sceneEditor, project } = editingScene(this);
+    this.ensureCompatible('menu', entry.kind === 'package' ? 'add_package' : 'add_builtin');
+    const { service, sceneEditor, project } = editingScene(this);
     const { emc, dyn } = this.menuApi();
     const before = sceneObjectSet(sceneEditor);
     const beforePaths = new Set(projectResources(project).map((r) => r.assetPath));
@@ -85,7 +86,7 @@ const methods = {
     } else {
       const config = emc.getConfig(menu_id);
       if (!config) throw Error(`UNKNOWN_MENU_ID: ${menu_id}`);
-      await this.mod(M.sceneOps).createEntity(sceneEditor, config, entry.name, () => {});
+      this.mod(M.hierarchy).addEntityIntoHierarchy(config, project, service);
     }
     const added = addedObjectEditors(before, sceneEditor);
     if (!added.length) throw Error(`MENU_ADD_NO_EFFECT: ${menu_id} did not add scene objects (see editor log)`);
@@ -107,6 +108,7 @@ const methods = {
     if (!Array.isArray(menu_ids) || !menu_ids.length || menu_ids.length > MAX_MENU_PREVIEW) {
       throw Error(`INVALID_MENU_IDS: pass 1-${MAX_MENU_PREVIEW} menu ids`);
     }
+    this.ensureCompatible('menu', 'preview');
     const { I18n } = this.menuApi();
     const H = this.mod(M.hover).HoverTipsMap;
     return menu_ids.map((id) => {
