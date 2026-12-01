@@ -19,11 +19,36 @@ export const CAPABILITY_INSTRUCTIONS =
   '- 3D: HeadMesh/FaceShapeV2/GSplat, PlaneAR/CeilingPlaneAR/TargetTracking/ARBrush, 9 built-in VFX particles (fire/snow/rain/fog/lightning/explosion/firework/turbulence), portrait/bg lighting, 3D text\n' +
   '- AI (live): real-time face/feature drive, face fusion, 20 face styles, 7 age/gender, 5 erasers (bald/eyebrow/beard/eyelid), 24 expression generators (香肠嘴/憋笑/呲牙尬笑/惊呆/傲慢/扁嘴生气…)\n' +
   '- Interactive / Social / Pet / Audio: 2D finger drawing, game/checkin leaderboard, countdown, weather/POI/personal card, green screen, PetFaceTracker + Cat/Dog FaceWarpX & segmentation, voice change, Douyin music, karaoke\n' +
-  '- Official Library & Cloud AI: library_search/library_apply (stickers/filters/3D/square), ai_combine_new/apply (cloud workflow), ai_makeup, ai3d, ar_video, ai_vfx, custom_gan, image_ai_edit.\n' +
+  '- Library & Cloud AI: library_search/library_apply, ai_combine_new/ai_combine_apply, ai_makeup, ai3d, ar_video, ai_vfx, custom_gan, image_ai_edit. Material images/videos: editor_capabilities(ai_profile="material_image"|"material_video") lists live styles; add algorithm_id for fields/limits. Generate via official dyeh_ai_assets_tools.\n' +
   'Map competitor effect_detail.functions to editor menu_ids via editor_capabilities(from_functions=[...]). Official tools auto-resolve single open instance_id and accept project_path.\n' +
   'If tool_search is in your tool list (compact mode), call direct tools normally and reach other tools via tool_search -> tool_describe -> tool_call.';
 
 export const COMPACT_MODE_NOTE = '';
+
+// Query on every request: algorithm revisions and availability belong to the current account.
+// The public gateway currently sometimes reports has_more without returning a cursor.
+export async function readAiCapabilities({ official, instance_id, profile_id, algorithm_id, page_token, limit }) {
+  const params = { action: 'capabilities', profile_id, query_mode: algorithm_id ? 'algorithm_detail' : 'algorithm_list' };
+  if (algorithm_id) params.algorithm_id = algorithm_id;
+  else {
+    params.page_size = limit ?? 25;
+    if (page_token !== undefined) params.page_token = page_token;
+  }
+  const reply = await official.callJson('dyeh_ai_assets_tools', { instance_id, operation: 'get_dyeh_effect_generation', params });
+  if (reply?.ok !== true) throw Error(`AI_CAPABILITIES_FAILED: ${reply?.error?.code || 'UNKNOWN'}: ${reply?.error?.message || 'official capability query failed'}`);
+  const data = reply.data;
+  if (data?.profile_id !== profile_id) throw Error('AI_CAPABILITIES_BAD_RESPONSE: profile_id does not match the requested profile');
+  if (algorithm_id) {
+    if (data.algorithm?.algorithm_id !== algorithm_id || !data.capability_revision || !Array.isArray(data.fields)) throw Error('AI_CAPABILITIES_BAD_RESPONSE: incomplete algorithm detail');
+  } else if (!Array.isArray(data.algorithms) || data.algorithms.some(a => !a?.algorithm_id || !a.display_name) || typeof data.has_more !== 'boolean') {
+    throw Error('AI_CAPABILITIES_BAD_RESPONSE: incomplete algorithm list');
+  }
+  return {
+    source: 'official_live', ...data,
+    ...(reply.trace_id ? { trace_id: reply.trace_id } : {}),
+    ...(!algorithm_id && data.has_more && !data.next_page_token ? { pagination_warning: '官方返回 has_more=true 但未提供 next_page_token；当前列表不完整，可增大 limit（最大 100）或按已知 algorithm_id 查询详情。' } : {}),
+  };
+}
 
 // Play-intent and Chinese/English synonym expansion for semantic capability lookup.
 const INTENT_SYNONYMS = [
@@ -169,6 +194,8 @@ const BASELINE_MENU = [
 ];
 
 const AI_PIPELINES = [
+  { name: '素材广场生图', profile_id: 'material_image', tools: ['dyeh_ai_assets_tools'], note: '实时风格目录、参考图与参数限制；生成一张或四张候选，选定图片后导入图片资源', discover: 'editor_capabilities(ai_profile="material_image"); add algorithm_id for current fields, defaults and limits' },
+  { name: '普通图生视频 / 素材视频', profile_id: 'material_video', tools: ['dyeh_ai_assets_tools'], note: '一张图片生成独立视频或循环背景；实时风格与参数来自目录，区别于 AR 抠像贴片', discover: 'editor_capabilities(ai_profile="material_video"); add algorithm_id for current fields, defaults and limits' },
   { name: 'AI 组合效果（拍照后云端出图/出视频）', tools: ['ai_combine_new', 'ai_video_node', 'ai_combine_apply'], note: '拍照后触发云端工作流，适合人设扮演/AI绘本/图生视频' },
   { name: 'AI 妆容提取', tools: ['ai_makeup'], note: '参考图提取面部/美瞳/眼/睫毛/唇5层妆容贴图并导入' },
   { name: 'AI 3D（图生3D / 动作迁移 / 高斯重建）', tools: ['ai3d'], note: '生成静态GLB、人形动作FBX或3D高斯点云' },
@@ -180,6 +207,8 @@ const AI_PIPELINES = [
 
 // Maps platform effect_detail.functions labels to editor menu_ids & tools.
 const FUNCTION_MAPPINGS = [
+  { match: /素材广场.*生图|素材图片|素材生图/i, menu_ids: [], tool: 'editor_capabilities / dyeh_ai_assets_tools', note: 'editor_capabilities(ai_profile="material_image") 获取实时风格，algorithm_id 查看详情；生成走官方统一入口' },
+  { match: /图生视频|素材视频|循环视频背景/i, menu_ids: [], tool: 'editor_capabilities / dyeh_ai_assets_tools', note: 'editor_capabilities(ai_profile="material_video") 获取实时风格，algorithm_id 查看详情；普通视频不额外抠像' },
   { match: /头部分割|2D头/i, menu_ids: ['HeadSegmentationObjectTwoDNewV2'], tool: 'menu_add', note: '2D 头部分割，常用于打头/歪头/脑瓜崩/头饰分离' },
   { match: /人像分割|人物分割|前景分割|背景替换|3D人像/i, menu_ids: ['BodySegmentationObjectTwoDNew', 'SegmentationPortraitThreeDV2'], tool: 'menu_add', note: '人物前景/3D人像分割' },
   { match: /人脸抠图|面部抠图|五官抠图/i, menu_ids: ['FaceInsetV2', 'FaceImageSegmentation'], tool: 'menu_add', note: '把人脸或五官抠出做独立贴片（如五官各过各的）' },
@@ -390,7 +419,7 @@ export class CapabilityAtlas {
     scored.sort((a, b) => b.score - a.score || a.item.menu_id.localeCompare(b.item.menu_id));
 
     const matchedPipelines = AI_PIPELINES.filter((p) => {
-      const hay = normalize(`${p.name} ${p.tools.join(' ')} ${p.note}`);
+      const hay = normalize(`${p.name} ${p.profile_id || ''} ${p.tools.join(' ')} ${p.note}`);
       return expandedWords.some((w) => hay.includes(w));
     });
 

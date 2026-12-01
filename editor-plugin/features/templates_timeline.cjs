@@ -3,9 +3,11 @@
 // .surfacegraph/.vfxgraph exposed parameter inspection & editing. Zero third-party npm deps.
 const fs = require('fs');
 const path = require('path');
+const { isDeepStrictEqual } = require('util');
 const {
   M,
   editingScene,
+  sceneObjectPath,
   sceneObjectSet,
   addedObjectEditors,
   describeAdded,
@@ -17,6 +19,20 @@ const {
 const DEFAULT_BUILTIN_ROOT = '/Applications/Douyin AR.app/Contents/Resources/BuiltinResource';
 const PLUGINS_ROOT = '/Applications/Douyin AR.app/Contents/Plugins';
 const GRAPH_EXTS = new Set(['.surfacegraph', '.vfxgraph']);
+
+async function surfaceCommand(lib, name, args) {
+  const result = await lib.mod(M.commands).CommandExecutor.executeCommand(name, args);
+  const errors = result?.data?.error;
+  if (errors && (!Array.isArray(errors) || errors.length)) throw Error(`GRAPH_LIVE_COMMAND_FAILED: ${name}: ${JSON.stringify(errors)}`);
+  if (!result?.data?.output) throw Error(`GRAPH_LIVE_COMMAND_FAILED: ${name}: missing output`);
+  return result.data.output;
+}
+
+async function liveProperties(lib, guid) {
+  const result = await surfaceCommand(lib, 'GetSurfaceGraphProperties', { guid });
+  if (!Array.isArray(result.dynamic_properties)) throw Error('GRAPH_LIVE_BAD_RESPONSE: missing dynamic_properties');
+  return result.dynamic_properties;
+}
 
 function walkFiles(dir, predicate, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -437,8 +453,48 @@ const methods = {
     }
   },
 
-  async graphParams({ action, graph_path, param_name, value } = {}) {
+  async graphLiveParams({ action, component_guid, param_name, value }) {
+    if (action === 'inspect' && component_guid === undefined) {
+      this.ensureCompatible('templatesTimeline', 'graph_live_list');
+      const { sceneEditor } = editingScene(this);
+      const components = [];
+      for (const c of sceneEditor.getAllComponentEditors().filter(c => c.extraType === 'SurfaceGraphScript')) {
+        const guid = String(c.guid);
+        components.push({ component_guid: guid, object_path: sceneObjectPath(c.sceneObject), dynamic_properties: await liveProperties(this, guid) });
+      }
+      return { source: 'live', components };
+    }
+    this.ensureCompatible('templatesTimeline', `graph_live_${action}`);
+    const fields = await liveProperties(this, component_guid);
+    if (action === 'inspect') return { source: 'live', component_guid, dynamic_properties: fields };
+    if (typeof param_name !== 'string' || !param_name.trim()) throw Error('INVALID_ARGUMENTS: param_name is required');
+    if (value === undefined) throw Error('INVALID_ARGUMENTS: value is required');
+    const field = fields.find(p => p.property === param_name);
+    if (!field) throw Error(`GRAPH_PARAM_NOT_FOUND: ${param_name}; available: ${fields.map(p => p.property).join(', ') || '(none)'}`);
+    if (field.readonly) throw Error(`GRAPH_PARAM_READONLY: ${param_name}`);
+    if (field.error || !field.value?.type) throw Error(`GRAPH_PARAM_UNAVAILABLE: ${param_name}: ${field.error || 'missing serialized type'}`);
+    const undo = this.mod(M.ef).UndoSystem.instance;
+    undo.start(`graph_params: ${param_name}`);
+    let result;
+    try {
+      result = await surfaceCommand(this, 'SetSurfaceGraphProperties', { guid: component_guid, properties: [{ property: param_name, value: { ...field.value, data: value } }] });
+    } finally {
+      undo.end();
+    }
+    const changes = result.changes;
+    const after = (await liveProperties(this, component_guid)).find(p => p.property === param_name);
+    if (!Array.isArray(changes) || changes.length !== 1 || changes[0].property !== param_name || !Object.hasOwn(changes[0], 'newValue') || after?.error || !after?.value || !isDeepStrictEqual(after.value.data, changes[0].newValue)) throw Error(`GRAPH_PARAM_NOT_APPLIED: ${param_name}: live readback does not match the native change receipt`);
+    return { source: 'live', component_guid, updated: true, before: field, param: after, changes };
+  },
+
+  async graphParams({ action, graph_path, component_guid, param_name, value, live = false } = {}) {
     if (!['inspect', 'set'].includes(action)) throw Error(`INVALID_ACTION: ${action}; valid: inspect, set`);
+    if (live || component_guid !== undefined) {
+      if (component_guid !== undefined && (typeof component_guid !== 'string' || !component_guid.trim())) throw Error('INVALID_ARGUMENTS: component_guid must be non-empty');
+      if (graph_path !== undefined) throw Error('INVALID_ARGUMENTS: live/component_guid and graph_path are mutually exclusive');
+      if (action === 'set' && component_guid === undefined) throw Error('INVALID_ARGUMENTS: component_guid from graph_params(action="inspect",live=true) is required for live writes');
+      return this.graphLiveParams({ action, component_guid, param_name, value });
+    }
     this.ensureCompatible('templatesTimeline', `graph_${action}`);
     const ef = this.mod(M.ef);
     const project = ef.Project.getCurrent();

@@ -141,7 +141,7 @@
 | `makeup_compare` | 在同一张脸上比较几种妆容状态（关掉某层、男女强度、面板不透明度，或任意组件的数值属性如 AI 脸 Transparency、发光强度）：重置预览后截基线、逐个实时套上改动截图并改回、最后再截一次基线核对画面没变。要用静态照片做的模特视频；区域按画面比例给。可传 `reference` 参考图，区域带 `ref` 框时每种状态另给相对参考的差值，并排图末格是参考。每个区域返回平均色、亮度、皮肤细节及差值，并排放大图（不插值，一行放不下时换行） |
 | `preview_frames` | 按间隔连续截取预览，720×1280 原始分辨率（官方截图是 320×569），取自渲染结果，窗口在后台或最小化时也能截；默认先重置预览并等到重载后的画面再计时，截图期间临时恢复正常帧率（后台窗口平时 6 fps）；可依次换几个预览视频各截一组、截完切回（等编辑器把视频写回工程，原来干净的工程截完仍是干净的），可按比例裁出局部；每帧存成文件并返回，默认 24 小时后删除。这些截图 / 对比工具都可传 `save_to` 把结果另存到目录长期保留 |
 | `preview_videos` | 预览视频名，按 `tracking_type` 分组，外加当前视频；只给名字，挑 `preview_frames`、`makeup_compare` 的 `videos` 用（官方 `list_preview_videos` 约 70 KB） |
-| `editor_capabilities` | 离线可查的编辑器内置能力地图（同时暴露为 MCP Resource `xiangsu://capabilities`）：按编辑器版本缓存「添加对象」菜单与素材库面板，支持无参看分区总览、按玩法意图词检索（整蛊/宠物/涂鸦/下雪等），以及按 `from_functions` 把竞品 `effect_detail.functions` 反查成具体 `menu_id` |
+| `editor_capabilities` | 离线能力地图（及资源 `xiangsu://capabilities`）：菜单、素材库与 AI 流程总览，玩法检索和 `from_functions` 反查；`ai_profile=material_image/material_video` 查询当前账号的实时风格目录，配合 `algorithm_id` 获取参数、默认值与输入输出限制 |
 | `menu_list` / `menu_add` | 「添加对象」菜单项列表（`total` 是命中数，`menu_total` 是菜单总数；`details=true` 时带说明和示意图，一次最多 8 项；无筛选时自动更新版本能力快照）、按菜单项添加（可撤销）；云端 AI 生成项不暴露（AI 组合效果用下面两个工具） |
 | `ai_combine_new` | 新建一张「AI 组合效果」工作流，等同 AI 效果窗口的「新建工作流」：本地建 AI Graph，只有「输入图」「效果组合」两个节点且未连线，不联网、不扣额度、不建云端草稿；返回 `ai_graph_id` 和各节点的 `node_id`（与官方 `get_workflow_context` 的节点 ID 相同） |
 | `ai_combine_apply` | 把一张 AI 工作流放进场景，等同「应用」（可撤销）：编辑器编译工作流、上传工作流文件，再添加「AI 组合效果」对象（没有 2D 前景时一并建「2D 前景」「2D 摄像机」）；不扣额度、不建草稿，生成过预览视频时一并上传供审核；编辑器拒绝时返回它的提示原文（如「请先连接效果组合器」）；返回新增对象和 `draft_id` |
@@ -162,7 +162,7 @@
 | `asset_package` | 资产包与预制体操作：`import_package`（导入 `.ehpackage`）、`create_prefab`、`instantiate_prefab`、`export_package`（导出场景对象为 `.ehpackage`） |
 | `text_template` | 列出文字/歌词/花字模板，并向场景添加 `ScreenTextJS` / `Text3D` 设置文案、字号与颜色（`list` / `apply`） |
 | `timeline` | 解析 `.timeline` YAML 与 `TimelinePlayer` 状态，或通过 `Timeline@1.0.17` 原生 API 添加轨道与节拍片段（`inspect` / `set_tracks` / `import_beats`） |
-| `graph_params` | 检查或修改 `.surfacegraph` / `.vfxgraph` 暴露参数（`inspect` / `set`，写入后回读校验） |
+| `graph_params` | 检查或修改 `.surfacegraph` / `.vfxgraph` 文件参数；`inspect, live=true` 列出运行中的 SurfaceGraphScript 及原始组件 GUID；传该 `component_guid` 读取动态字段、类型与约束，用原生 setter 写入、独立回读校验，支持撤销 |
 | `sfx_synth` | 按预设合成音效（ding、tick、pop、boing、puff、win、chime、whoosh、wahwah、lose、reveal、sparkle、heartbeat、shutter、miss、hit、stamp、shiver 共 18 种，频率、包络、音量照各工程的音效脚本，没有随机噪声的和原脚本逐采样一致），可升降调、调音量，出双声道 128 kbps MP3 或 WAV。不用开像塑 |
 | `ui_text_image` / `ui_panel` | 描边 / 渐变 / 投影文字 PNG（Text2D 设不了描边），圆角或胶囊底板 PNG（可带几行文字），一次一批，返回每张的宽高。不用开像塑 |
 | `preview_model_add` | 把模特照片（或视频、或两张照片交替循环）按内置预览视频的规格转码，加进像塑的预览清单 `PreviewResources.json`（先备份）；新开的工程窗口就能在 `set_preview_video` / `preview_frames` 里用 |
@@ -173,6 +173,8 @@
 
 使用顺序示例：
 
+- AI 素材能力：`editor_capabilities(ai_profile="material_image")` 或 `material_video` 查询当前账号风格，再带返回的 `algorithm_id` 查询字段、默认值、参考图数量/大小、输出限制和 `capability_revision`。这些目录不缓存，离线概览仍可用；生成沿用官方 `dyeh_ai_assets_tools`。列表支持 `limit` 与原样传回的 `page_token`；若官方报告还有结果却没有返回游标，会明确提示当前列表不完整。
+- 画面实时调参：`graph_params(action="inspect", live=true)` 列出当前 SurfaceGraphScript 及原始 `component_guid` → 带该 GUID 再 `inspect` 读取实际字段 → `set` 使用返回的 `property` 作为 `param_name`，传原始值（如 `false`）。使用本工具返回的 GUID，官方 `inspect` 的 `c1` 等简化 ID 不能直接传入原生命令。参数受当前检查器约束，未知或只读字段明确报错；设置返回修改前字段、原生回执及独立回读。原来的文件参数模式继续使用 `graph_path`。
 - 音源制作：`audio_source_config` → `audio_source_generate` → `audio_source_task`（完成后传 `save_to` 下载）→ `audio_probe` / `audio_render`（按需处理）→ `audio_template_prepare`。准备投稿时，将包清单、图标和展示视频交给 `audio_source_submit_prepare`，核对返回的账号、名称、资源和检查结果，再按用户明确的投稿指令调用 `audio_source_submit`。仅需素材上传时可单独使用 `audio_source_review` / `audio_source_upload`。制作、准备和提交工具均无需手机或模拟器；真实投稿及审核尚未线上验收。
 - 套用官方素材：`library_search` → `image_view` 看 `cover_ref` → `library_apply` → `capture_preview` → `save_project`。
 - 读别人的工程：`works_search`（或 `works_list`）→ `image_view` 看 `cover_ref` / `gif_ref` → `works_download` → 按返回的 `outline.key_files` 读 `effect.dyehpj`、`Assets/` 下的场景和 `Graph/` 下的脚本 → `works_cleanup`。
