@@ -303,6 +303,9 @@ const REQUIRED = {
     timeline_import_beats: [[M.ef, 'Project.getCurrent']],
     graph_inspect: [[M.ef, 'Project.getCurrent']],
     graph_set: [[M.ef, 'Project.getCurrent']],
+    graph_live_inspect: [[M.commands, 'CommandExecutor.executeCommand'], [M.surfaceGraphCommands, 'GetSurfaceGraphPropertiesCommand.prototype.executeSync']],
+    graph_live_list: [...EDITING_SCENE, [M.commands, 'CommandExecutor.executeCommand'], [M.surfaceGraphCommands, 'GetSurfaceGraphPropertiesCommand.prototype.executeSync']],
+    graph_live_set: [[M.commands, 'CommandExecutor.executeCommand'], [M.surfaceGraphCommands, 'GetSurfaceGraphPropertiesCommand.prototype.executeSync'], [M.surfaceGraphCommands, 'SetSurfaceGraphPropertiesCommand.prototype.executeSync'], [M.ef, 'Project.getCurrent'], [M.sceneStateStore, 'withSceneStateLock'], [M.ef, 'UndoSystem.instance.start'], [M.ef, 'UndoSystem.instance.end']],
   },
   aiVfx: [
     [M.assetsLibrary, 'AssetsLibrary.getInstance'],

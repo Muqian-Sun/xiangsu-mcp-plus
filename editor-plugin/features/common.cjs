@@ -88,6 +88,9 @@ const M = {
   imageEditAI: '@orion/Business/ImageEditor/utils/imageEditAIGen',
   imageSegmentation: '@orion/Business/ImageEditor/utils/imageSegmentationUtil',
   ehCommandManager: '@orion/Business/Agent/EHCommand/EHCommandManager',
+  commands: '@orion/orion-sdk/Command',
+  surfaceGraphCommands: '@orion/Business/McpTool/Commands/SurfaceGraphPropertiesCommands',
+  sceneStateStore: '@orion/Business/Agent/SceneOps/SceneStateStore',
 };
 
 // Where this plugin keeps its own files (import records, preview strips) outside any project.

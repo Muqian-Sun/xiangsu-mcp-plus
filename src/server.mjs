@@ -40,7 +40,7 @@ import { AudioSubmissions, prepareAudioSubmission } from './audiosubmit.mjs';
 import { PHOTO_SECONDS, TYPES as PREVIEW_TYPES, addPreviewModel } from './previewmodels.mjs';
 import { setSceneLayers } from './scenelayers.mjs';
 import { DIRECT_TOOLS, isNativeDeferredClient, searchTools, withHiddenToolHints } from './tool-catalog.mjs';
-import { CAPABILITIES_RESOURCE_URI, CAPABILITY_INSTRUCTIONS, COMPACT_MODE_NOTE, CapabilityAtlas } from './capabilities.mjs';
+import { CAPABILITIES_RESOURCE_URI, CAPABILITY_INSTRUCTIONS, COMPACT_MODE_NOTE, CapabilityAtlas, readAiCapabilities } from './capabilities.mjs';
 import { compactEditByDslResult, normalizeIntention, normalizeOfficialArgs, precheckEditByDsl } from './contract-adapter.mjs';
 import { buildImageSheet } from './imagesheet.mjs';
 import { cropBuffer, exportAudio, imageMetaFromPng, isVideoPath, probeAudio, videoContactSheet } from './mediainfo.mjs';
@@ -2297,18 +2297,28 @@ export function createServer(deps = {}) {
     },
     {
       name: 'editor_capabilities',
-      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 editor capabilities atlas functions',
+      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 素材 生图 图生视频 风格 算法 editor capabilities atlas functions material image video',
       annotations: { readOnlyHint: true, openWorldHint: false },
-      description: 'Offline-queryable map of Xiangsu built-in editor capabilities (add-object menu, library panels, AI pipelines). Omit args for a compact overview by category; pass query/category for play-intent lookup (returns exact menu_id + how_to_add); pass from_functions to map competitor effect_detail.functions labels to editor menu_ids. Auto-caches live menu_list by editor version when a window is open.',
+      description: 'Offline capability map of menus, library panels and AI pipelines. query/category searches play intent; from_functions maps platform labels. ai_profile=material_image|material_video queries the signed-in editor\'s live algorithm catalog; algorithm_id reads its current parameters, defaults and input/output limits. Catalog results are not cached. Generation uses official dyeh_ai_assets_tools.',
       shape: {
         ...target,
         query: z.string().trim().min(1).optional().describe('Keyword or play intent (CN/EN), e.g. 「整蛊」「宠物」「头部分割」「下雪」「涂鸦」.'),
         category: z.string().trim().min(1).optional().describe('Filter by menu group (Face, Body, 2DMenu, 3D, AIEffectMenu, Social, PetEffect, MusicEffect).'),
         from_functions: z.array(z.string().min(1)).min(1).max(30).optional().describe('Platform capability labels from effect_detail.functions / pick_samples to map to editor menu_ids.'),
         refresh: z.boolean().optional().describe('Force refresh from an open editor window into the versioned local cache.'),
-        limit: z.number().int().min(1).max(100).optional().describe('Max matched items for query/category search, default 25.'),
+        ai_profile: z.enum(['material_image', 'material_video']).optional().describe('Read live material image/video algorithms; requires an open signed-in editor. Separate from query/category/from_functions/refresh.'),
+        algorithm_id: z.string().min(1).optional().describe('With ai_profile: read this exact algorithm\'s current fields, defaults, constraints and capability_revision.'),
+        page_token: z.string().min(1).optional().describe('Live algorithm list only: pass the exact next_page_token from the previous result.'),
+        limit: z.number().int().min(1).max(100).optional().describe('Max menu matches or live algorithm page size (1–100), default 25; not used for algorithm details.'),
       },
-      run: async ({ project_path, instance_id, query, category, from_functions, refresh = false, limit }) => {
+      run: async ({ project_path, instance_id, query, category, from_functions, refresh = false, limit, ai_profile, algorithm_id, page_token }) => {
+        if (ai_profile) {
+          if (query || category || from_functions || refresh) throw Error('INVALID_ARGUMENTS: ai_profile cannot be combined with menu query/category/from_functions/refresh');
+          if (algorithm_id && (page_token !== undefined || limit !== undefined)) throw Error('INVALID_ARGUMENTS: algorithm details do not accept page_token or limit');
+          if (project_path !== undefined && instance_id !== undefined) await projects.resolveProjectPath({ project_path, instance_id });
+          return text(await readAiCapabilities({ official: d.official, instance_id: await officialInstance({ project_path, instance_id }), profile_id: ai_profile, algorithm_id, page_token, limit }));
+        }
+        if (algorithm_id !== undefined || page_token !== undefined) throw Error('INVALID_ARGUMENTS: algorithm_id and page_token require ai_profile');
         const snap = d.atlas.loadSnapshot();
         const shouldRefresh = refresh || (snap.source === 'baseline' && d.listInstances().length > 0);
         if (shouldRefresh) {
@@ -3241,12 +3251,14 @@ export function createServer(deps = {}) {
     },
     {
       name: 'graph_params',
-      keywords: '节点图 材质图 粒子图 参数 graph params surface vfxgraph inspect set',
-      description: 'Inspect or update exposed parameters in .surfacegraph (showInProperty/uniforms) and .vfxgraph (paramList/Parameters) JSON assets: action=inspect|set.',
+      keywords: '节点图 材质图 粒子图 参数 实时 画面特效 动态 检查器 graph params surface vfxgraph live inspect set',
+      description: 'Inspect/set graph parameters. inspect with live=true lists SurfaceGraphScript components and raw component_guids; target one to inspect fields/types/constraints or set through the native Inspector with undo and live readback. Use raw GUIDs from this list, not official cN aliases. Without live/component_guid, operate on .surfacegraph/.vfxgraph files.',
       shape: {
         ...target,
         action: z.enum(['inspect', 'set']).describe('inspect or set.'),
-        graph_path: z.string().min(1).optional().describe('Graph file path inside project (required for set).'),
+        graph_path: z.string().min(1).optional().describe('File mode: graph path inside project; required for file parameter writes. Mutually exclusive with component_guid.'),
+        live: z.boolean().optional().describe('With inspect and no component_guid, list SurfaceGraphScript raw GUIDs, object paths and fields. Mutually exclusive with graph_path.'),
+        component_guid: z.string().min(1).optional().describe('Raw GUID from graph_params(action="inspect",live=true); target this live Inspector instead of a graph file. Official cN aliases are not accepted.'),
         param_name: z.string().min(1).optional().describe('set: exposed parameter name.'),
         value: z.unknown().optional().describe('set: new parameter value.'),
       },
