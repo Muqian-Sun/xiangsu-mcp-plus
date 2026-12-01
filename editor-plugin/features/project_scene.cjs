@@ -32,6 +32,10 @@ function renameReceipt(value, operationId) {
   return value;
 }
 
+function explicitObjects(objects) {
+  if (!Array.isArray(objects) || !objects.length || objects.some(o => !o || typeof o.object_id !== 'string' || !o.object_id.trim() || !RAW_GUID.test(o.guid || ''))) throw Error('EXPLICIT_OBJECT_GUIDS_REQUIRED: supply object_id and full raw object GUID for every object');
+}
+
 const methods = {
   async projectRename({ action, path: folder, new_name, expected_project_id, operation_id } = {}) {
     if (action === 'inspect') return inspectProject(folder);
@@ -64,13 +68,17 @@ const methods = {
     }
   },
 
-  async managedScene({ action, commands, objects, targets, component_type } = {}) {
-    if (!['types', 'query', 'apply', 'adopt'].includes(action)) throw Error(`INVALID_ACTION: ${action}`);
+  async managedScene({ action, commands, objects, targets, component_type, expected_project_path } = {}) {
+    if (!['types', 'query', 'apply', 'adopt', 'layout'].includes(action)) throw Error(`INVALID_ACTION: ${action}`);
     this.ensureCompatible('managedScene', action);
     if (action === 'types') {
       const registry = this.mod(M.hostTypeRegistry).createHostTypeRegistry();
       if (component_type !== undefined && !Object.hasOwn(registry.data.components, component_type)) throw Error(`UNKNOWN_COMPONENT_TYPE: ${component_type}`);
       return { objects: registry.inputs.objectCatalog.objects, component_types: Object.keys(registry.data.components), ...(component_type ? { component: registry.data.components[component_type] } : {}) };
+    }
+    if (action === 'layout') {
+      explicitObjects(objects);
+      return this.sceneLayout({ objects, expected_project_path });
     }
     const project = this.mod(M.ef).Project.getCurrent();
     if (!project || !project.path) throw Error('NO_ACTIVE_PROJECT');
@@ -81,7 +89,7 @@ const methods = {
       if (!Array.isArray(commands) || !commands.length) throw Error('COMMANDS_REQUIRED');
       return receipt(await eh.applySceneMutations({ project_path: project.path, commands }));
     }
-    if (!Array.isArray(objects) || !objects.length || objects.some(o => !o || typeof o.object_id !== 'string' || !o.object_id.trim() || !RAW_GUID.test(o.guid || ''))) throw Error('EXPLICIT_OBJECT_GUIDS_REQUIRED: supply object_id and full raw object GUID for every object');
+    explicitObjects(objects);
     return receipt(await eh.adoptSceneObjects({ project_path: project.path, objects }));
   },
 };

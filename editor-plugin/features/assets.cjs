@@ -44,6 +44,7 @@ const REQUIRED = {
     rollback: [command('rollbackProjectRename')],
   },
   managedScene: {
+    layout: [[M.ef, 'Project.getCurrent'], [M.commands, 'CommandExecutor.executeCommand'], [M.layoutSnapshot, 'GetLayoutSnapshotCommand.prototype.executeSync'], [M.layoutDependencies, 'GetLayoutDependenciesCommand.prototype.executeSync']],
     types: [[M.hostTypeRegistry, 'createHostTypeRegistry']],
     query: [[M.ef, 'Project.getCurrent'], command('queryManagedScene')],
     apply: [[M.ef, 'Project.getCurrent'], command('applySceneMutations')],
