@@ -59,6 +59,7 @@
 | `project_open` / `project_new` / `project_close` | 打开已有工程、新建空白工程并保存到指定目录（窗口都最小化在程序坞里，前台留在原来的应用）、关闭工程窗口（不把首页带出来；有未保存改动时默认拒绝） |
 | `project_rename` | 关闭工程后原生改名：目录、工程名称与最近打开记录一起更新；离线检查工程 ID，使用稳定操作 ID 查询和恢复事务 |
 | `managed_scene` | 发现原生对象类型和组件属性，查询受管场景、执行批量创建/编辑/布局/删除，按显式原始 GUID 接管已有对象 |
+| `managed_scene(action="layout")` | 按显式 GUID 只读查询布局快照、直接依赖及父级/画布越界像素量；可读未受管对象，不会自动接管或修正布局 |
 | `compile_check` | 按显式目标统一验收 TypeScript、材质和 VFX；保留原生诊断，资源按当前源码哈希等待编译票据并回查，失败不会被后续成功掩盖 |
 | `image_view` | 看图 / 看视频画面：`img:` / `video:` 引用、URL 或本机路径放进 `images`；图片带宽高（PNG 含 `alpha_bbox`），视频用像塑 ffmpeg 抽 3×2 网格预览；可选 `crop`（0–1）；音频改用 `audio_probe`；一次最多 8 项，体积过大时列在 `not_returned` |
 | `image_sheet` | 多图网格拼图、PNG 透明边裁切（`trim_alpha`）、缩放与 `save_to`（不开像塑） |
@@ -176,6 +177,7 @@
 
 使用顺序示例：
 
+- 布局诊断：`managed_scene(action="layout", objects=[{object_id:"title",guid:"完整原始 GUID"}])`。`object_id` 是本次报告的标签，GUID 由原生校验当前工程归属；读取不会登记受管映射。返回原生 `snapshot`（矩形、父级矩形/缩放、锚点、pivot、缩放和祖先依赖）、`direct_dependencies`（自身直接依赖）和 `overflow_pixels.parent/canvas`（四边超出的像素量）。坐标为原生 720×1280 画布，直接用最终矩形计算，不再次乘缩放，不额外加容差或安全区阈值。`success=true` 仅表示测量成功，越界数值是诊断信息，不代表布局错误或自动验收通过。原生仅支持其可求逆的二维正交布局；旋转、无 ScreenTransform 或不支持的父级投影会报原生错误，仍返回可取得的依赖，其余对象继续检查。明确指定工程时在原生入口再次核对目标路径；执行中工程切换后中止剩余对象并明确返回 `not_run`。任何无法完整测量的目标都会返回 MCP `isError=true`，报告保留可用数据及逐项原生错误。
 - 编译验收：`compile_check(targets=[{kind:"typescript"},{kind:"material",asset_path:"Assets/Materials/Probe.omtl"},{kind:"vfx",asset_path:"Assets/VFXSources/Probe.vfxsrc"}])`。TypeScript 默认用工程内 `tsconfig.json`，可传 `tsconfig_path`；使用原生 OTSC、`noEmit=true`、关闭增量缓存，按退出码和原生结果判定。材质和 VFX 通过原生哈希函数读取当前源码版本（VFX 包括 loose package），等待对应票据后再次核对哈希；超时、缺失、失败、被新版本替代或源码改变都不算通过。目标路径须在当前工程内，支持绝对路径及工程相对路径。普通失败仍会检查后续目标；切换工程或保存路径改变则中止后续目标，并返回明确的 `not_run` 原因。返回 `summary` 和逐项 `native` 完整回执，任何未通过项都会设置 MCP `isError=true`。`timeout_ms` 是每个目标的时间预算，默认 60000 ms，沿用原生 OTSC 默认值；RPC 总等待另留 5000 ms 通信余量（暂定值，尚未做压力标定；后续按实机耗时和超时记录调整）。TypeScript 遵循原生进程验收语义，不保证并发编辑期间的不可变源码快照；原生输出截断时会明确提示。
 - DSL 大回执：保留编译状态、源码哈希、诊断/警告、命令索引、内部步骤及未知字段；超过现有 8000 字符阈值时先将完整原文保存到 `full_result_file`，只将较大的 `content/source/source_text/source_files/code` 回显替换为带路径和长度的省略标记。可按返回路径读取原文；文件沿用输出目录的 24 小时保留策略。普通小回执及 MCP 错误仍沿用原处理方式。
 - 工程改名：先保存并关闭目标工程；`project_rename(action="inspect", path="/absolute/project")` 离线读取 `project_id` → 生成并保留一个 UUID 作为 `operation_id` → `rename` 同时传原目录 `path`、同级新名称 `new_name`、`expected_project_id`。原生事务会更新目录、清单名称和最近打开记录，不会自动关闭工程。请求中断后先用原操作 ID `status`；相同参数重试会复用事务，`commit` 完成准备中的事务，`rollback` 仅能撤销 `prepared` 状态。原生 prepare 已经移动目录；应用重启或记录过期后 `not_found` 不代表目录未变化，要核对新旧目录再创建新操作。`recentFileSynced=false` 及其原生警告会原样返回，可用同一操作 ID 再 `commit` 同步最近记录。

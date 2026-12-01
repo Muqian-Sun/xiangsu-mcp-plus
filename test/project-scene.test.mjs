@@ -56,7 +56,7 @@ test('registered RPC methods and per-operation checks isolate unrelated native A
   delete EHCommandManager.prototype.applySceneMutations;
   delete EHCommandManager.prototype.prepareProjectRename;
   const scene = lib.selfCheck({ feature: 'managedScene' }).operations.managedScene;
-  assert.deepEqual(scene, { types: true, query: true, apply: false, adopt: true });
+  assert.deepEqual(scene, { layout: false, types: true, query: true, apply: false, adopt: true });
   assert.deepEqual(lib.selfCheck({ feature: 'projectRename' }).operations.projectRename, { inspect: true, rename: false, status: true, commit: true, rollback: true });
   await lib.managedScene({ action: 'query' });
   await assert.rejects(lib.managedScene({ action: 'apply', commands: [{}] }), /INCOMPATIBLE_EDITOR.*applySceneMutations/);

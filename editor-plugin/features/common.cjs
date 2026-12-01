@@ -95,6 +95,8 @@ const M = {
   compilationBridge: '@orion/Business/McpTool/Commands/sourceCompilationBridge',
   compilationCommands: '@orion/Business/McpTool/Commands/ResourceCompilationCommands',
   otscCommand: '@orion/Business/McpTool/Commands/RunOtscCheckCommand',
+  layoutSnapshot: '@orion/Business/SceneEditing/GetLayoutSnapshotCommand',
+  layoutDependencies: '@orion/Business/SceneEditing/GetLayoutDependenciesCommand',
 };
 
 // Where this plugin keeps its own files (import records, preview strips) outside any project.
