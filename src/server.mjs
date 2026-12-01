@@ -47,6 +47,7 @@ import { cropBuffer, exportAudio, imageMetaFromPng, isVideoPath, probeAudio, vid
 import { buildH5Bundle, subsetH5Font } from './h5.mjs';
 
 const { inspectProject } = createRequire(import.meta.url)('../editor-plugin/features/project_scene.cjs');
+const { DEFAULT_TIMEOUT_MS: COMPILE_TIMEOUT_MS } = createRequire(import.meta.url)('../editor-plugin/features/compilation.cjs');
 
 const { INNOVATION_KINDS, MAX_MENU_PREVIEW, RANK_TYPES, RANK_FILTERS, EFFECT_SEARCH_KINDS, SEARCH_MAX, SCRIPT_TAGS, SCRIPT_MAX, AI3D_FACE_NUM, AI3D_IMAGE_LIMIT, AI3D_VIDEO_LIMIT, AI3D_MAX_RUNNING, AI3D_PRESET_MODELS, AI3D_HISTORY_PAGE, AR_VIDEO_MODES, AR_VIDEO_HISTORY_PAGE, AI_MAKEUP_IMAGE_LIMIT, AI_MAKEUP_HISTORY_PAGE, CUSTOM_GAN_SELECT_COUNT, IMAGE_MATTING_PARTS, AUDIO_SOURCE_MODES, AUDIO_SOURCE_ASSET_KINDS } = createRequire(
   import.meta.url,
@@ -648,6 +649,23 @@ export function createServer(deps = {}) {
       description: 'Create a blank Xiangsu project, saved to path on first save (the directory must not exist or must be empty). Needs any project window already open. Returns the new window pid and official instance_id. ' + QUIET_TEXT,
       shape: { path: z.string().min(1).describe('Absolute path of the folder to save the new project into.') },
       run: async (a) => text(await projects.create(a)),
+    },
+    {
+      name: 'compile_check',
+      keywords: '编译 验收 诊断 材质 粒子 脚本 compile diagnostics typescript otsc material vfx',
+      description: 'Check explicit TypeScript, material and VFX targets in one project and return every native diagnostic. TypeScript runs native OTSC with noEmit and no incremental cache; material/VFX wait for the native compilation ticket of the current source hash and verify the hash again afterward. No source files are changed. Missing targets, native errors, timeouts, superseded content and malformed receipts fail the report. Other targets continue after an ordinary failure; a project switch aborts remaining targets with explicit not_run results. No targets are silently skipped. TypeScript follows the native OTSC verdict; it is not an immutable snapshot of files edited concurrently. Use project-relative paths from list_resources. timeout_ms applies to EACH target (default 60000, the native OTSC default).',
+      shape: {
+        ...target,
+        targets: z.array(z.discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('typescript'), tsconfig_path: z.string().min(1).optional() }),
+          z.strictObject({ kind: z.enum(['material', 'vfx']), asset_path: z.string().min(1) }),
+        ])).min(1),
+        timeout_ms: z.number().int().positive().optional(),
+      },
+      run: async ({ project_path, instance_id, targets, timeout_ms = COMPILE_TIMEOUT_MS }) => {
+        const result = await d.callPlugin('compile_check', { targets, timeout_ms }, { projectPath: await projects.resolveProjectPath({ project_path, instance_id }), timeoutMs: targets.length * timeout_ms + 5000 });
+        return { ...text(result), ...(result.success === false ? { isError: true } : {}) };
+      },
     },
     {
       name: 'project_rename',
@@ -3419,7 +3437,7 @@ export function createServer(deps = {}) {
     }
     try {
       let res = clipError(name, await d.official.callTool(name, forward));
-      if (name === 'edit_by_dsl') res = compactEditByDslResult(res);
+      if (name === 'edit_by_dsl') res = compactEditByDslResult(res, { saveFullResult: body => d.spill.write(name, body, 'json') });
       return d.spill.apply(name, res);
     } catch (e) {
       if (e instanceof McpError) return clipError(name, failure(`OFFICIAL_TOOL_ERROR(${name}): ${e.message}`));

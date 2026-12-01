@@ -59,6 +59,7 @@
 | `project_open` / `project_new` / `project_close` | 打开已有工程、新建空白工程并保存到指定目录（窗口都最小化在程序坞里，前台留在原来的应用）、关闭工程窗口（不把首页带出来；有未保存改动时默认拒绝） |
 | `project_rename` | 关闭工程后原生改名：目录、工程名称与最近打开记录一起更新；离线检查工程 ID，使用稳定操作 ID 查询和恢复事务 |
 | `managed_scene` | 发现原生对象类型和组件属性，查询受管场景、执行批量创建/编辑/布局/删除，按显式原始 GUID 接管已有对象 |
+| `compile_check` | 按显式目标统一验收 TypeScript、材质和 VFX；保留原生诊断，资源按当前源码哈希等待编译票据并回查，失败不会被后续成功掩盖 |
 | `image_view` | 看图 / 看视频画面：`img:` / `video:` 引用、URL 或本机路径放进 `images`；图片带宽高（PNG 含 `alpha_bbox`），视频用像塑 ffmpeg 抽 3×2 网格预览；可选 `crop`（0–1）；音频改用 `audio_probe`；一次最多 8 项，体积过大时列在 `not_returned` |
 | `image_sheet` | 多图网格拼图、PNG 透明边裁切（`trim_alpha`）、缩放与 `save_to`（不开像塑） |
 | `makeup_light_metrics` | 量妆容打光明暗（preset `H`/`G`/`ref` 或自定义 boxes），返回亮度比值与画框预览 |
@@ -175,6 +176,8 @@
 
 使用顺序示例：
 
+- 编译验收：`compile_check(targets=[{kind:"typescript"},{kind:"material",asset_path:"Assets/Materials/Probe.omtl"},{kind:"vfx",asset_path:"Assets/VFXSources/Probe.vfxsrc"}])`。TypeScript 默认用工程内 `tsconfig.json`，可传 `tsconfig_path`；使用原生 OTSC、`noEmit=true`、关闭增量缓存，按退出码和原生结果判定。材质和 VFX 通过原生哈希函数读取当前源码版本（VFX 包括 loose package），等待对应票据后再次核对哈希；超时、缺失、失败、被新版本替代或源码改变都不算通过。目标路径须在当前工程内，支持绝对路径及工程相对路径。普通失败仍会检查后续目标；切换工程或保存路径改变则中止后续目标，并返回明确的 `not_run` 原因。返回 `summary` 和逐项 `native` 完整回执，任何未通过项都会设置 MCP `isError=true`。`timeout_ms` 是每个目标的时间预算，默认 60000 ms，沿用原生 OTSC 默认值；RPC 总等待另留 5000 ms 通信余量（暂定值，尚未做压力标定；后续按实机耗时和超时记录调整）。TypeScript 遵循原生进程验收语义，不保证并发编辑期间的不可变源码快照；原生输出截断时会明确提示。
+- DSL 大回执：保留编译状态、源码哈希、诊断/警告、命令索引、内部步骤及未知字段；超过现有 8000 字符阈值时先将完整原文保存到 `full_result_file`，只将较大的 `content/source/source_text/source_files/code` 回显替换为带路径和长度的省略标记。可按返回路径读取原文；文件沿用输出目录的 24 小时保留策略。普通小回执及 MCP 错误仍沿用原处理方式。
 - 工程改名：先保存并关闭目标工程；`project_rename(action="inspect", path="/absolute/project")` 离线读取 `project_id` → 生成并保留一个 UUID 作为 `operation_id` → `rename` 同时传原目录 `path`、同级新名称 `new_name`、`expected_project_id`。原生事务会更新目录、清单名称和最近打开记录，不会自动关闭工程。请求中断后先用原操作 ID `status`；相同参数重试会复用事务，`commit` 完成准备中的事务，`rollback` 仅能撤销 `prepared` 状态。原生 prepare 已经移动目录；应用重启或记录过期后 `not_found` 不代表目录未变化，要核对新旧目录再创建新操作。`recentFileSynced=false` 及其原生警告会原样返回，可用同一操作 ID 再 `commit` 同步最近记录。
 - 受管场景：`managed_scene(action="types")` 读取当前编辑器支持的 `object_type` 与组件类型，带 `component_type="Text2D"` 查看属性 → `query` 读取已有受管对象 → `apply` 传 `{command_type, params, alias?}` 命令数组。创建时的 `name` 是稳定 `object_id`，同批引用用 `{"$ref":"alias"}`，组件引用再加 `component_type`。二维文字等按原生要求指定 `group_id`（如 `UI界面`）或父对象。初次 `apply_layout` 必须带 `mode="absolute"`、中心坐标 `x/y`、`width/height` 和 `pivot={x:0.5,y:0.5}`，原生画布为 720×1280。已有对象必须显式 `adopt`：`objects=[{object_id:"label",guid:"完整原始对象 GUID"}]`，由原生校验归属；不会自动扫描接管。官方 `o1/c1` 等简化 ID 无法作为原始 GUID 使用。批次不是原子操作，`success=false` 会作为 MCP 错误返回完整原生结果（含原命令索引、内部步骤和跳过项），先 `query` 核对已执行部分再决定重试；不要直接改写 `Assets/scene.json` 或原生恢复文件。编辑完成后仍需 `save_project` 保存工程。
 - AI 素材能力：`editor_capabilities(ai_profile="material_image")` 或 `material_video` 查询当前账号风格，再带返回的 `algorithm_id` 查询字段、默认值、参考图数量/大小、输出限制和 `capability_revision`。这些目录不缓存，离线概览仍可用；生成沿用官方 `dyeh_ai_assets_tools`。列表支持 `limit` 与原样传回的 `page_token`；若官方报告还有结果却没有返回游标，会明确提示当前列表不完整。

@@ -92,6 +92,9 @@ const M = {
   surfaceGraphCommands: '@orion/Business/McpTool/Commands/SurfaceGraphPropertiesCommands',
   sceneStateStore: '@orion/Business/Agent/SceneOps/SceneStateStore',
   hostTypeRegistry: '@orion/Business/SceneEditing/HostTypeRegistry',
+  compilationBridge: '@orion/Business/McpTool/Commands/sourceCompilationBridge',
+  compilationCommands: '@orion/Business/McpTool/Commands/ResourceCompilationCommands',
+  otscCommand: '@orion/Business/McpTool/Commands/RunOtscCheckCommand',
 };
 
 // Where this plugin keeps its own files (import records, preview strips) outside any project.

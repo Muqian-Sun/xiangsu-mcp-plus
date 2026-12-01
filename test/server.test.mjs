@@ -41,6 +41,7 @@ const OWN = [
   'brief_today',
   'changes_ack',
   'changes_since',
+  'compile_check',
   'custom_gan',
   'douyin_hot_detail',
   'douyin_hot_list',

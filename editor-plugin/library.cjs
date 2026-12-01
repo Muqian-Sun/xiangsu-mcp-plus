@@ -17,6 +17,7 @@ const menu = require('./features/menu.cjs');
 const facewarp = require('./features/facewarp.cjs');
 const project = require('./features/project.cjs');
 const projectScene = require('./features/project_scene.cjs');
+const compilation = require('./features/compilation.cjs');
 const cleanup = require('./features/cleanup.cjs');
 const works = require('./features/works.cjs');
 const square = require('./features/square.cjs');
@@ -42,7 +43,7 @@ const assetops = require('./features/assetops.cjs');
 const templatesTimeline = require('./features/templates_timeline.cjs');
 
 const { Library } = assets;
-const features = [menu, facewarp, project, projectScene, cleanup, works, square, delivery, community, discover, music, audioSource, preview, search, aicombine, ai3d, arvideo, aimakeup, makeup, quiet, previewinput, aivfx, customgan, imageedit, assetops, templatesTimeline, dev];
+const features = [menu, facewarp, project, projectScene, compilation, cleanup, works, square, delivery, community, discover, music, audioSource, preview, search, aicombine, ai3d, arvideo, aimakeup, makeup, quiet, previewinput, aivfx, customgan, imageedit, assetops, templatesTimeline, dev];
 for (const f of features) Object.assign(Library.prototype, f.methods);
 
 // RPC method name -> Library method; the runtime dispatches through this table.
