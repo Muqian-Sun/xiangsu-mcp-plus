@@ -30,6 +30,19 @@ const PROJECT = [[M.ef, 'ProjectManager.getInstance']];
 
 // Simple features have one dependency list; multi-operation features check only the operation used.
 const REQUIRED = {
+  projectRename: {
+    inspect: [],
+    rename: [command('prepareProjectRename'), command('commitProjectRename')],
+    status: [command('getProjectRenameStatus')],
+    commit: [command('commitProjectRename')],
+    rollback: [command('rollbackProjectRename')],
+  },
+  managedScene: {
+    types: [[M.hostTypeRegistry, 'createHostTypeRegistry']],
+    query: [[M.ef, 'Project.getCurrent'], command('queryManagedScene')],
+    apply: [[M.ef, 'Project.getCurrent'], command('applySceneMutations')],
+    adopt: [[M.ef, 'Project.getCurrent'], command('adoptSceneObjects')],
+  },
   audioSourceUpload: [
     [M.uploadApi, 'uploadFileCommon'],
     ...['Audio', 'Picture', 'Video', 'Effect', 'Project'].map(kind => [M.uploadApi, `FileType.${kind}`]),
