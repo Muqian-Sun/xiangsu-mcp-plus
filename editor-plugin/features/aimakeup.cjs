@@ -119,7 +119,7 @@ const methods = {
   },
 
   async aiMakeupSubmit({ image_path, wait_s = 0 }) {
-    this.ensureCompatible('aiMakeup');
+    this.ensureCompatible('aiMakeup', 'submit');
     checkImage(image_path);
     // The panel keeps 「立即提取」 disabled while one of its tasks runs.
     const running = (await this.aiMakeupHistory(0, 1, [1])).taskRecords || [];
@@ -143,7 +143,7 @@ const methods = {
   // One task; with wait_s it waits until the task stops running or the time is up. A finished task comes
   // with the panel's previews.
   async aiMakeupTask({ task_id, wait_s = 0 }) {
-    this.ensureCompatible('aiMakeup');
+    this.ensureCompatible('aiMakeup', 'task');
     if (typeof task_id !== 'string' || !task_id) throw Error('INVALID_TASK_ID: task_id must be a non-empty string');
     const api = this.mod(M.aiEffectApi);
     const poll = this.aiMakeupPollMs ?? POLL_MS;
@@ -160,39 +160,37 @@ const methods = {
   },
 
   async aiMakeupTasks({ cursor = 0, count = HISTORY_PAGE }) {
-    this.ensureCompatible('aiMakeup');
+    this.ensureCompatible('aiMakeup', 'tasks');
     const data = await this.aiMakeupHistory(cursor, count);
     const items = [];
     for (const r of data.taskRecords || []) items.push(await this.aiMakeupView(r));
     return { items, next_cursor: data.nextCursor ?? null, has_more: !!data.hasMore };
   },
 
-  // The panel writes the pupil's texture and strengths to a JSScriptComponent, which the EyeColorV2 layer
-  // of 9.8.1 does not have, so its layers keep the built-in brown iris at 0.8. The same values go to the
-  // EyeColorV2 editor here; the defaults are the panel's.
+  // 9.9.1's native helper still leaves the EyeColor editor at 0.8/0.8 with opacity enabled.
+  // Apply the result through the inspector setters so the saved component uses the requested values.
   aiMakeupSetPupil(so, texture, p) {
-    const t = tunables(this).find((x) => x.comp.sceneObject === so && x.kind === 'eye_color');
+    const t = tunables(this).find(x => x.comp.sceneObject === so && x.kind === 'eye_color');
     if (!t) throw Error(`AI_MAKEUP_PUPIL_FAILED: ${sceneObjectPath(so)} has no 美瞳 component`);
     const values = {
       makeupTexture: texture.mainObject,
       intensity: p.intensity ?? 0.8,
       reflectionIntensity: p.reflect_intensity ?? 0.8,
-      // BlendModeType: 0 Normal, 3 Add.
       blendMode: p.blend_mode ?? 0,
       reflectionBlendMode: p.reflect_blend_mode ?? 3,
       isOpacityEnabled: false,
     };
-    for (const [k, v] of Object.entries(values)) {
-      const res = t.comp.setProperty(k, v);
-      if (res instanceof Error) throw Error(`AI_MAKEUP_PUPIL_FAILED: ${k}: ${res.message}`);
+    for (const [key, value] of Object.entries(values)) {
+      const result = t.comp.setProperty(key, value);
+      if (result instanceof Error) throw Error(`AI_MAKEUP_PUPIL_FAILED: ${key}: ${result.message}`);
     }
   },
 
   // What the panel's 「导入素材」 does for the chosen parts of one task, without touching the panel's own
   // selection: each texture is downloaded under the panel's file name, imported and tagged the panel's
-  // way, and its layer is built by the manager's createCorrespondingEntity.
+  // way, and its layer is built by the same native helper the 9.9.1 panel calls.
   async aiMakeupImport({ task_id, parts }) {
-    this.ensureCompatible('aiMakeup');
+    this.ensureCompatible('aiMakeup', 'import');
     const all = this.aiMakeupParts();
     const keys = all.map((p) => p.key);
     const want = parts === undefined ? keys : parts;
@@ -248,7 +246,7 @@ const methods = {
         });
         if (!loaded) throw Error(`AI_MAKEUP_IMPORT_FAILED: ${fileName} did not load`);
         const partBefore = sceneObjectSet(sceneEditor);
-        mgr.createCorrespondingEntity({ params: JSON.stringify(detail[key] || {}), type: key, name: fileName }, loaded);
+        this.mod(M.makeupEntity).createMakeupEntity(key, detail[key] || {}, fileName, loaded, project.projectID);
         // The layer is named after the file, with 「 (1)」 and so on when the name is taken; the first
         // layer also brings 「面部面具」 and its camera when the scene has none.
         const so = sceneEditor.getAllSceneObjectEditors().find((o) => !partBefore.has(o) && o.name.startsWith(`AI 美妆_${name}`));

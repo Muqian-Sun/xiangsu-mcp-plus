@@ -7,7 +7,28 @@ const crypto = require('crypto');
 const { M, body, editingScene, sceneObjectSet, addedObjectEditors, describeAdded, projectResources, packageRootsAdded, recordImport } = require('./common.cjs');
 const { SQUARE_PANEL } = require('./square.cjs');
 
-// Editor internals each feature relies on; checked up front so an editor upgrade fails with a precise list.
+const EDITING_SCENE = [[M.ef, 'ProjectManager.getInstance'], [M.scene, 'SceneModule.getEditingSceneService']];
+const MENU_LIST = [
+  [M.orionui, 'I18n.t'],
+  [M.orionui, 'ExtensionManager.host.getAPI'],
+  [M.ef, 'Extension.MenuConfig.MenuConfigAPIKey'],
+  [M.dynamic, 'DynamicMenuConfigInfo.instance'],
+];
+const MAKEUP_TASKS = [
+  [M.assetsLibrary, 'AssetsLibrary.getInstance'],
+  [M.aiMakeupManager, 'AIMakeupManager.prototype.taskRecordToMessage'],
+  ...['AIMakeupManagerScene', 'MakeupParts', 'MakeupPartsIndex'].map(p => [M.aiMakeupConst, p]),
+  [M.aiEffectApi, 'queryAITaskHistories'],
+];
+const MAKEUP_TASK = [
+  ...MAKEUP_TASKS,
+  [M.aiEffectApi, 'queryAIGCResult'],
+  ...['updateTaskProgress', 'ensurePartPreview'].map(p => [M.aiMakeupManager, `AIMakeupManager.prototype.${p}`]),
+];
+const command = name => [M.ehCommandManager, `EHCommandManager.prototype.${name}`];
+const PROJECT = [[M.ef, 'ProjectManager.getInstance']];
+
+// Simple features have one dependency list; multi-operation features check only the operation used.
 const REQUIRED = {
   audioSourceUpload: [
     [M.uploadApi, 'uploadFileCommon'],
@@ -47,14 +68,12 @@ const REQUIRED = {
     [M.secondPanel, 'getAssetsSecondPanel'],
     [M.aiEffectApi, 'getDYEHFileUrls'],
   ],
-  menu: [
-    [M.orionui, 'I18n.t'],
-    [M.orionui, 'ExtensionManager.host.getAPI'],
-    [M.ef, 'Extension.MenuConfig.MenuConfigAPIKey'],
-    [M.dynamic, 'DynamicMenuConfigInfo.instance'],
-    [M.sceneOps, 'createEntity'],
-    [M.hover, 'HoverTipsMap.getObjectTipsBy'],
-  ],
+  menu: {
+    list: MENU_LIST,
+    preview: [...MENU_LIST, [M.hover, 'HoverTipsMap.getObjectTipsBy']],
+    add_builtin: [...MENU_LIST, ...EDITING_SCENE, [M.hierarchy, 'addEntityIntoHierarchy']],
+    add_package: [...MENU_LIST, ...EDITING_SCENE, [M.dynamic, 'DynamicMenuConfigInfo.instance.downloadTaskMap'], [M.dynamic, 'DynamicMenuConfigInfo.instance.handleDownloadPromise']],
+  },
   project: [
     [M.ef, 'Project.unload'],
     [M.analytics, 'AnalyticsBusinessPlugin.instance.flush'],
@@ -214,20 +233,20 @@ const REQUIRED = {
     [M.orionui, 'I18n.t'],
     [M.globalConfig, 'url'],
   ],
-  aiMakeup: [
-    [M.assetsLibrary, 'AssetsLibrary.getInstance'],
-    ...['submitMakeupExtract', 'taskRecordToMessage', 'updateTaskProgress', 'ensurePartPreview', 'createCorrespondingEntity'].map((p) => [M.aiMakeupManager, `AIMakeupManager.prototype.${p}`]),
-    [M.aiMakeupConst, 'AIMakeupManagerScene'],
-    [M.aiMakeupConst, 'MakeupParts'],
-    [M.aiMakeupConst, 'MakeupPartsIndex'],
-    [M.aiEffectApi, 'queryAIGCResult'],
-    [M.aiEffectApi, 'queryAITaskHistories'],
-    [M.lokiUtils, 'downloadTemplateFile'],
-    [M.resImport, 'ResourceImportHandles.importExtAsset'],
-    [M.resImport, 'ResourceImportHandles.registerLoadingCallbackByResItem'],
-    [M.events, 'BusinessEventManager.TypeGuard'],
-    [M.scene, 'SceneModule.getEditingSceneService'],
-  ],
+  aiMakeup: {
+    tasks: MAKEUP_TASKS,
+    task: MAKEUP_TASK,
+    submit: [...MAKEUP_TASK, [M.aiMakeupManager, 'AIMakeupManager.prototype.submitMakeupExtract'], [M.events, 'BusinessEventManager.TypeGuard']],
+    import: [
+      ...MAKEUP_TASKS, ...EDITING_SCENE,
+      [M.makeupEntity, 'createMakeupEntity'],
+      [M.ef, 'Resource.EditorFoundation.env.getSharedCachePath'],
+      [M.lokiUtils, 'downloadTemplateFile'],
+      [M.resImport, 'ResourceImportHandles.importExtAsset'],
+      [M.resImport, 'ResourceImportHandles.registerLoadingCallbackByResItem'],
+      [M.events, 'BusinessEventManager.TypeGuard'],
+    ],
+  },
   arVideo: [
     [M.assetsLibrary, 'AssetsLibrary.getInstance'],
     [M.arVideoManager, 'AR_VIDEO_MAX_CONCURRENT_TASKS'],
@@ -262,15 +281,29 @@ const REQUIRED = {
     ...['setPlayAudioInput', 'clearPlayAudioInput'].map((p) => [M.playAudio, `AgentPlayAudioInputService.prototype.${p}`]),
     ...['activateAgentPlaythroughRuntimeSession', 'deactivateAgentPlaythroughRuntimeSession', 'isAgentPlaythroughRuntimeSessionActive', 'clearAgentPlaythroughRuntimeSession'].map((p) => [M.playthroughRuntime, p]),
   ],
-  assetOps: [
-    ...['getAllAssets', 'getAsset', 'setResourceProperties', 'addPackage', 'addPrefab', 'instantiatePrefab', 'createProjectSnapshot', 'restoreProjectSnapshot', 'deleteProjectSnapshotRefs'].map((p) => [M.ehCommandManager, `EHCommandManager.prototype.${p}`]),
-    [M.ef, 'Resource.AssetPackageManager.instance.exportAsPrefabsPkg'],
-  ],
-  templatesTimeline: [
-    [M.ef, 'Project.getCurrent'],
-    [M.orionui, 'ExtensionManager.host.getAPI'],
-    [M.sceneOps, 'createEntity'],
-  ],
+  assetOps: {
+    properties_list: [command('getAllAssets')],
+    properties_get: [command('getAsset')],
+    properties_set: [command('getAsset'), command('setAsset')],
+    properties_resolve_path: [command('getAllAssets')],
+    snapshot_list: PROJECT,
+    snapshot_create: [...PROJECT, command('createProjectSnapshot')],
+    snapshot_restore: [...PROJECT, command('restoreProjectSnapshot')],
+    snapshot_delete: [...PROJECT, command('deleteProjectSnapshotRefs')],
+    package_import_package: [command('addPackage')],
+    package_create_prefab: [command('addPrefab')],
+    package_instantiate_prefab: [command('instantiatePrefab')],
+    package_export_package: [...PROJECT, [M.ef, 'Resource.AssetPackageManager.instance.exportAsPrefabsPkg']],
+  },
+  templatesTimeline: {
+    text_list: [],
+    text_apply: [...EDITING_SCENE, [M.orionui, 'ExtensionManager.host.getAPI'], [M.ef, 'Extension.MenuConfig.MenuConfigAPIKey'], [M.hierarchy, 'addEntityIntoHierarchy']],
+    timeline_inspect: [[M.ef, 'Project.getCurrent']],
+    timeline_set_tracks: [[M.ef, 'Project.getCurrent']],
+    timeline_import_beats: [[M.ef, 'Project.getCurrent']],
+    graph_inspect: [[M.ef, 'Project.getCurrent']],
+    graph_set: [[M.ef, 'Project.getCurrent']],
+  },
   aiVfx: [
     [M.assetsLibrary, 'AssetsLibrary.getInstance'],
     ...['resume', 'leavePage', 'updatePrompt', 'updateDurationSeconds', 'updateReferenceMedia', 'getReferenceAdmissionError', 'submit', 'queryTaskList', 'importCurrentResult', 'cancel'].map((p) => [M.aiVfxManager, `default.prototype.${p}`]),
@@ -330,33 +363,43 @@ class Library {
     this.applying = false;
   }
 
-  // Called directly with a feature name, or over RPC with a params object ({} / { feature }).
+  // Called with a feature name or an RPC params object: {}, { feature }, { feature, operation }.
   selfCheck(arg) {
     const feature = typeof arg === 'string' ? arg : arg && arg.feature;
+    const operation = typeof arg === 'object' && arg ? arg.operation : undefined;
     if (feature !== undefined && !Object.prototype.hasOwnProperty.call(REQUIRED, feature)) throw Error(`UNKNOWN_FEATURE: ${feature}`);
+    if (operation !== undefined && (!feature || Array.isArray(REQUIRED[feature]) || !Object.prototype.hasOwnProperty.call(REQUIRED[feature], operation))) throw Error(`UNKNOWN_OPERATION: ${feature}.${operation}`);
     const features = {};
+    const operations = {};
     const missing = [];
-    for (const [name, list] of Object.entries(REQUIRED)) {
+    for (const [name, requirements] of Object.entries(REQUIRED)) {
       if (feature && name !== feature) continue;
-      const own = [];
-      for (const [mod, prop] of list) {
-        try {
-          let v = this.mod(mod);
-          for (const k of prop.split('.')) v = v == null ? undefined : v[k];
-          if (v == null) own.push(`${mod} :: ${prop}`);
-        } catch (e) {
-          own.push(`${mod} :: ${prop} (${e.message})`);
+      const split = !Array.isArray(requirements);
+      const lists = split ? Object.entries(requirements).filter(([op]) => operation === undefined || op === operation) : [[null, requirements]];
+      features[name] = true;
+      if (split) operations[name] = {};
+      for (const [op, list] of lists) {
+        const own = [];
+        for (const [mod, prop] of list) {
+          try {
+            let v = this.mod(mod);
+            for (const k of prop.split('.')) v = v == null ? undefined : v[k];
+            if (v == null) own.push(`${mod} :: ${prop}`);
+          } catch (e) {
+            own.push(`${mod} :: ${prop} (${e.message})`);
+          }
         }
+        if (split) operations[name][op] = own.length === 0;
+        features[name] &&= own.length === 0;
+        missing.push(...own);
       }
-      features[name] = own.length === 0;
-      missing.push(...own);
     }
-    return { ok: missing.length === 0, missing, features };
+    return { ok: missing.length === 0, missing: [...new Set(missing)], features, ...(Object.keys(operations).length ? { operations } : {}) };
   }
 
-  ensureCompatible(feature = 'assets') {
-    const { ok, missing } = this.selfCheck(feature);
-    if (!ok) throw Error(`INCOMPATIBLE_EDITOR: missing ${missing.join('; ')}`);
+  ensureCompatible(feature = 'assets', operation) {
+    const { ok, missing } = this.selfCheck({ feature, operation });
+    if (!ok) throw Error(`INCOMPATIBLE_EDITOR: missing ${missing.join('; ')}${operation === undefined ? '' : ` (operation ${feature}.${operation})`}`);
   }
 
   // Windows open and close while an agent works, so the plugin keeps no library state: the raw

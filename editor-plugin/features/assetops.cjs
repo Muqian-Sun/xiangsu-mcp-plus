@@ -79,11 +79,12 @@ function normalizeRelPath(p) {
   return String(p).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
 }
 
-async function resolveAssetGuid(ehm, guid, relPath) {
+async function resolveAssetGuid(lib, ehm, guid, relPath) {
   if (typeof guid === 'string' && guid.trim()) return guid.trim();
   if (typeof relPath !== 'string' || !relPath.trim()) {
     throw Error('INVALID_ARGUMENTS: guid or path is required');
   }
+  lib.ensureCompatible('assetOps', 'properties_resolve_path');
   const list = extractAssetList(await ehm.getAllAssets()).map(normalizeAssetEntry);
   const want = normalizeRelPath(relPath.trim());
   let hits = list.filter((a) => typeof a.file_path === 'string' && normalizeRelPath(a.file_path) === want);
@@ -149,17 +150,11 @@ function assertNoErrorResult(res, code) {
 
 function resolveSceneObjects(ef, guids) {
   const project = getActiveProject(ef);
-  const sm = project.sceneManager;
-  if (!sm) throw Error('NO_ACTIVE_SCENE_MANAGER');
-  const findOne = (g) => {
-    if (typeof sm.findSceneObjectByGuid === 'function') return sm.findSceneObjectByGuid(g);
-    if (typeof sm.getSceneObject === 'function') return sm.getSceneObject(g);
-    if (typeof sm.mainScene?.findSceneObjectByGuid === 'function') return sm.mainScene.findSceneObjectByGuid(g);
-    if (typeof sm.mainScene?.getSceneObject === 'function') return sm.mainScene.getSceneObject(g);
-    throw Error('SCENE_OBJECT_LOOKUP_UNAVAILABLE');
-  };
+  const sceneEditor = project.sceneManager?.mainScene?.service?.sceneEditor;
+  if (!sceneEditor) throw Error('NO_ACTIVE_SCENE_MANAGER');
+  const editors = sceneEditor.getAllSceneObjectEditors();
   return guids.map((g) => {
-    const obj = findOne(g);
+    const obj = editors.find(o => String(o.guid) === g)?.target;
     if (!obj) throw Error(`SCENE_OBJECT_NOT_FOUND: ${g}`);
     return obj;
   });
@@ -167,10 +162,9 @@ function resolveSceneObjects(ef, guids) {
 
 const methods = {
   async assetProperties({ action, guid, path: relPath, type, path_contains, properties } = {}) {
-    this.ensureCompatible('assetOps');
-    const ehm = getEhm(this);
-
     if (action === 'list') {
+      this.ensureCompatible('assetOps', 'properties_list');
+      const ehm = getEhm(this);
       const all = extractAssetList(await ehm.getAllAssets()).map(normalizeAssetEntry);
       const filtered = all.filter((item) => {
         if (type !== undefined && type !== null && type !== '' && item.type !== type) return false;
@@ -183,7 +177,9 @@ const methods = {
     }
 
     if (action === 'get') {
-      const resolvedGuid = await resolveAssetGuid(ehm, guid, relPath);
+      this.ensureCompatible('assetOps', 'properties_get');
+      const ehm = getEhm(this);
+      const resolvedGuid = await resolveAssetGuid(this, ehm, guid, relPath);
       const asset = await ehm.getAsset(resolvedGuid);
       if (!asset) throw Error(`ASSET_NOT_FOUND: ${resolvedGuid}`);
       assertNoErrorResult(asset, 'GET_ASSET_FAILED');
@@ -191,10 +187,12 @@ const methods = {
     }
 
     if (action === 'set') {
+      this.ensureCompatible('assetOps', 'properties_set');
+      const ehm = getEhm(this);
       if (!properties || typeof properties !== 'object' || Array.isArray(properties) || Object.keys(properties).length === 0) {
         throw Error('INVALID_ARGUMENTS: properties must be a non-empty object');
       }
-      const resolvedGuid = await resolveAssetGuid(ehm, guid, relPath);
+      const resolvedGuid = await resolveAssetGuid(this, ehm, guid, relPath);
       const beforeAsset = await ehm.getAsset(resolvedGuid);
       if (!beforeAsset) throw Error(`ASSET_NOT_FOUND: ${resolvedGuid}`);
       assertNoErrorResult(beforeAsset, 'GET_ASSET_FAILED');
@@ -211,8 +209,15 @@ const methods = {
         }
       }
 
-      const setRes = await ehm.setResourceProperties(resolvedGuid, properties);
+      const updates = Object.entries(properties).map(([property, data]) => ({ property, value: { type: propMap.get(property).type, data } }));
+      const setRes = await ehm.setAsset(resolvedGuid, updates);
       assertNoErrorResult(setRes, 'SET_ASSET_PROPERTIES_FAILED');
+      const changes = setRes?.changes;
+      if (!Array.isArray(changes)) throw Error('SET_ASSET_PROPERTIES_FAILED: missing native change receipt');
+      const failures = changes.filter(change => change?.error);
+      if (failures.length) throw Error(`SET_ASSET_PROPERTIES_FAILED: ${JSON.stringify(failures)}`);
+      const receipts = new Map(changes.map(change => [change?.property, change]));
+      if (receipts.size !== changes.length || receipts.size !== updates.length || updates.some(({ property }) => !receipts.has(property) || !Object.hasOwn(receipts.get(property), 'newValue'))) throw Error('SET_ASSET_PROPERTIES_FAILED: invalid native change receipt');
 
       const afterAsset = await ehm.getAsset(resolvedGuid);
       if (!afterAsset) throw Error(`ASSET_NOT_FOUND: ${resolvedGuid} disappeared after set`);
@@ -233,19 +238,19 @@ const methods = {
   },
 
   async projectSnapshot({ action, label, snapshot_id } = {}) {
-    this.ensureCompatible('assetOps');
+    if (!['create', 'list', 'restore', 'delete'].includes(action)) throw Error(`INVALID_ACTION: ${action}; valid: create, list, restore, delete`);
+    this.ensureCompatible('assetOps', `snapshot_${action}`);
     const ef = this.mod(M.ef);
     const project = getActiveProject(ef);
     const projectPath = project.path;
     const realProjectPath = resolveRealPath(projectPath);
     const indexFile = snapshotIndexFile(realProjectPath);
-    const ehm = getEhm(this);
 
     if (action === 'create') {
       const rand = crypto.randomBytes(3).toString('hex');
       const id = `snap-${Date.now()}-${rand}`;
       const gitRef = `refs/heads/snapshot/${id}`;
-      const res = await ehm.createProjectSnapshot(CONVERSATION_ID, projectPath, gitRef);
+      const res = await getEhm(this).createProjectSnapshot(CONVERSATION_ID, projectPath, gitRef);
       assertNoErrorResult(res, 'CREATE_SNAPSHOT_FAILED');
       const commitId = res?.commitId ?? res?.commit_id;
       const gitRepoPath = res?.gitRepoPath ?? res?.git_repo_path;
@@ -284,7 +289,7 @@ const methods = {
       if (resolveRealPath(entry.project_path) !== realProjectPath) {
         throw Error(`SNAPSHOT_PROJECT_MISMATCH: ${snapshot_id} belongs to ${entry.project_path}, current is ${realProjectPath}`);
       }
-      const res = await ehm.restoreProjectSnapshot(CONVERSATION_ID, projectPath, entry.commit_id, entry.git_repo_path);
+      const res = await getEhm(this).restoreProjectSnapshot(CONVERSATION_ID, projectPath, entry.commit_id, entry.git_repo_path);
       assertNoErrorResult(res, 'RESTORE_SNAPSHOT_FAILED');
       return { restored: true, snapshot: entry, ...(res && typeof res === 'object' ? { result: res } : {}) };
     }
@@ -300,48 +305,47 @@ const methods = {
       if (resolveRealPath(entry.project_path) !== realProjectPath) {
         throw Error(`SNAPSHOT_PROJECT_MISMATCH: ${snapshot_id} belongs to ${entry.project_path}, current is ${realProjectPath}`);
       }
-      const res = await ehm.deleteProjectSnapshotRefs(CONVERSATION_ID, [entry.git_ref], entry.git_repo_path);
+      const res = await getEhm(this).deleteProjectSnapshotRefs(CONVERSATION_ID, [entry.git_ref], entry.git_repo_path);
       assertNoErrorResult(res, 'DELETE_SNAPSHOT_FAILED');
       entries.splice(idx, 1);
       writeSnapshotIndex(indexFile, entries);
       return { deleted: true, snapshot_id, git_ref: entry.git_ref };
     }
-
-    throw Error(`INVALID_ACTION: ${action}; valid: create, list, restore, delete`);
   },
 
   async assetPackage({ action, path: pkgPath, guid, guids, name, out_dir } = {}) {
-    this.ensureCompatible('assetOps');
-    const ehm = getEhm(this);
-
     if (action === 'import_package') {
+      this.ensureCompatible('assetOps', 'package_import_package');
       if (typeof pkgPath !== 'string' || !pkgPath.trim()) {
         throw Error('INVALID_ARGUMENTS: path is required for import_package');
       }
-      const res = await ehm.addPackage(pkgPath);
+      const res = await getEhm(this).addPackage(pkgPath);
       assertNoErrorResult(res, 'IMPORT_PACKAGE_FAILED');
       return { action: 'import_package', path: pkgPath, result: res };
     }
 
     if (action === 'create_prefab') {
+      this.ensureCompatible('assetOps', 'package_create_prefab');
       if (typeof guid !== 'string' || !guid.trim()) {
         throw Error('INVALID_ARGUMENTS: guid is required for create_prefab');
       }
-      const res = await ehm.addPrefab(guid);
+      const res = await getEhm(this).addPrefab(guid);
       assertNoErrorResult(res, 'CREATE_PREFAB_FAILED');
       return { action: 'create_prefab', guid, result: res };
     }
 
     if (action === 'instantiate_prefab') {
+      this.ensureCompatible('assetOps', 'package_instantiate_prefab');
       if (typeof guid !== 'string' || !guid.trim()) {
         throw Error('INVALID_ARGUMENTS: guid is required for instantiate_prefab');
       }
-      const res = await ehm.instantiatePrefab(guid);
+      const res = await getEhm(this).instantiatePrefab(guid);
       assertNoErrorResult(res, 'INSTANTIATE_PREFAB_FAILED');
       return { action: 'instantiate_prefab', guid, result: res };
     }
 
     if (action === 'export_package') {
+      this.ensureCompatible('assetOps', 'package_export_package');
       if (!Array.isArray(guids) || guids.length === 0) {
         throw Error('INVALID_ARGUMENTS: guids must be a non-empty array');
       }

@@ -256,7 +256,8 @@ function inspectGraphFile(absPath, relPath) {
 
 const methods = {
   async textTemplate({ action, id, kind, text, font_size, color, builtin_root } = {}) {
-    this.ensureCompatible('templatesTimeline');
+    if (!['list', 'apply'].includes(action)) throw Error(`INVALID_ACTION: ${action}; valid: list, apply`);
+    this.ensureCompatible('templatesTimeline', `text_${action}`);
     const root = builtin_root || DEFAULT_BUILTIN_ROOT;
     const catalog = scanTextTemplates(root);
 
@@ -284,17 +285,18 @@ const methods = {
         throw Error(`MENU_ITEM_NOT_FOUND: ${item.id}`);
       }
 
-      const { sceneEditor, project } = editingScene(this);
+      const { service, sceneEditor, project } = editingScene(this);
       const before = sceneObjectSet(sceneEditor);
       const beforePaths = new Set(projectResources(project).map((r) => r.assetPath));
-      const { createEntity } = this.mod(M.sceneOps);
-      await createEntity(sceneEditor, cfg, cfg.id || item.id, () => {});
+      this.mod(M.hierarchy).addEntityIntoHierarchy(cfg, project, service);
       const added = addedObjectEditors(before, sceneEditor);
       if (!added.length) throw Error(`TEXT_TEMPLATE_APPLY_FAILED: ${item.id} added no scene objects`);
 
       const appliedProps = {};
       if (text !== undefined || font_size !== undefined || color !== undefined) {
-        const addedSet = new Set(added);
+        // A fresh project also creates the render group and camera. The text is their descendant.
+        const created = sceneEditor.getAllSceneObjectEditors().filter(o => !before.has(o));
+        const addedSet = new Set(created);
         const compEditors = typeof sceneEditor.getAllComponentEditors === 'function'
           ? sceneEditor.getAllComponentEditors().filter((c) => addedSet.has(c.sceneObject))
           : [];
@@ -303,7 +305,7 @@ const methods = {
           if (ce.target) targets.push(ce.target);
           targets.push(ce);
         }
-        for (const obj of added) {
+        for (const obj of created) {
           const target = obj.target || obj;
           for (const cn of ['Text2D', 'Text3D']) {
             const comp = typeof target.getComponent === 'function' ? target.getComponent(cn) : null;
@@ -342,12 +344,11 @@ const methods = {
         properties: appliedProps,
       };
     }
-
-    throw Error(`INVALID_ACTION: ${action}; valid: list, apply`);
   },
 
   async timeline({ action, timeline_path, tracks, beats, fps = 30, track_name = 'Beats' } = {}) {
-    this.ensureCompatible('templatesTimeline');
+    if (!['inspect', 'set_tracks', 'import_beats'].includes(action)) throw Error(`INVALID_ACTION: ${action}; valid: inspect, set_tracks, import_beats`);
+    this.ensureCompatible('templatesTimeline', `timeline_${action}`);
     const ef = this.mod(M.ef);
     const project = ef.Project.getCurrent();
     if (!project || !project.path) throw Error('NO_ACTIVE_PROJECT');
@@ -434,12 +435,11 @@ const methods = {
       resItem.saveToAssetSync(abs);
       return { action: 'import_beats', timeline_path: rel, track_index: idx, track_name, beats_count: beats.length, track_count: resItem.tracks.length };
     }
-
-    throw Error(`INVALID_ACTION: ${action}; valid: inspect, set_tracks, import_beats`);
   },
 
   async graphParams({ action, graph_path, param_name, value } = {}) {
-    this.ensureCompatible('templatesTimeline');
+    if (!['inspect', 'set'].includes(action)) throw Error(`INVALID_ACTION: ${action}; valid: inspect, set`);
+    this.ensureCompatible('templatesTimeline', `graph_${action}`);
     const ef = this.mod(M.ef);
     const project = ef.Project.getCurrent();
     if (!project || !project.path) throw Error('NO_ACTIVE_PROJECT');

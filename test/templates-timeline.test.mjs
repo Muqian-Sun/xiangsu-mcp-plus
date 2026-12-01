@@ -184,14 +184,22 @@ function setup(opts = {}) {
         },
       },
     },
-    [M.sceneOps]: {
-      createEntity: async (_se, cfg) => {
-        calls.push(['createEntity', cfg.id]);
+    [M.hierarchy]: {
+      addEntityIntoHierarchy: (cfg, targetProject, targetService) => {
+        assert.equal(targetProject, project);
+        assert.equal(targetService.sceneEditor, sceneEditor);
+        calls.push(['addEntityIntoHierarchy', cfg.id]);
         if (opts.dropAdd) return;
+        let parent = null;
+        if (opts.withParents) {
+          const group = { guid: 'group', name: '2D 前景', parent: null };
+          parent = { guid: 'camera', name: '2D 摄像机', parent: group };
+          sceneObjects.push(group, parent);
+        }
         sceneObjects.push({
           guid: `guid-${cfg.id}`,
           name: cfg.id,
-          parent: null,
+          parent,
           getComponent: (name) => (name === 'Text2D' || name === 'Text3D' ? textComp : null),
         });
       },
@@ -208,8 +216,26 @@ function setup(opts = {}) {
     TimelineMainTrackType: { ActivityTrack: 'TimelineActivityTrackAsset' },
     TimelinePreviewInstance: { getInstance: () => ({ getTimelinePlayers: () => new Set([{ autoPlay: true, playMode: 0, currentTime: 0, resItemTimeline }]) }) },
   });
-  return { lib, projectPath, assetsDir, builtinRoot, calls, textComp, timelineTracks, timelineFile };
+  return { lib, projectPath, assetsDir, builtinRoot, calls, textComp, timelineTracks, timelineFile, modules };
 }
+
+test('template catalogs, timeline and graph reads do not require scene creation', async () => {
+  const { lib, modules, builtinRoot } = setup();
+  delete modules[M.hierarchy];
+  delete modules[M.orionui];
+  assert.equal((await lib.textTemplate({ action: 'list', builtin_root: builtinRoot })).count, 5);
+  assert.equal((await lib.timeline({ action: 'inspect' })).timeline_files.length, 1);
+  assert.deepEqual(await lib.graphParams({ action: 'inspect' }), { graphs: [] });
+  await assert.rejects(lib.textTemplate({ action: 'apply', id: 'ScreenTextJS', builtin_root: builtinRoot }), /INCOMPATIBLE_EDITOR: missing .*addEntityIntoHierarchy/);
+});
+
+test('textTemplate applies properties below a newly created render group and camera', async () => {
+  const { lib, builtinRoot, textComp } = setup({ withParents: true });
+  const result = await lib.textTemplate({ action: 'apply', id: 'ScreenTextJS', text: 'new project text', font_size: 42, builtin_root: builtinRoot });
+  assert.deepEqual(result.properties, { text: 'new project text', font_size: 42 });
+  assert.equal(textComp.text, 'new project text');
+  assert.equal(textComp.fontSize, 42);
+});
 
 test('METHODS registers text_template, timeline, and graph_params', () => {
   assert.equal(METHODS.text_template, 'textTemplate');
