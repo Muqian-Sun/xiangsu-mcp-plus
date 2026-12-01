@@ -65,11 +65,16 @@ function stableCode(pkgRoot, version, stateRoot) {
 export function ensurePlugin({ pluginRoot = editorPluginRoot(), pkgRoot = PKG_ROOT, stateRoot = STATE_ROOT, force = false } = {}) {
   const { name, version } = readJson(path.join(pkgRoot, 'package.json'));
   const current = installed(pluginRoot);
-  if (!force && current && fs.existsSync(path.join(current.code, 'runtime.cjs')) && compareVersions(current.version, version) >= 0) {
+  // Published 0.9.0 still installs XiangsuMcpExt. If that server restarts after migration,
+  // remove its duplicate bridge even when the Plus package itself does not need upgrading.
+  const hasLegacy = fs.readdirSync(pluginRoot).some((entry) => entry.split('@')[0] === 'XiangsuMcpExt');
+  const keepCurrent = !force && current && fs.existsSync(path.join(current.code, 'runtime.cjs')) && compareVersions(current.version, version) >= 0;
+  if (keepCurrent && !hasLegacy) {
     return { action: 'kept', plugin_root: pluginRoot, version: current.version, code: current.code };
   }
 
-  const code = stableCode(pkgRoot, version, stateRoot);
+  const code = keepCurrent ? current.code : stableCode(pkgRoot, version, stateRoot);
+  const installedVersion = keepCurrent ? current.version : version;
   const removed = [];
   // Also drop the pre-rename XiangsuMcpExt folders so one machine does not load two bridges.
   const dropNames = new Set([PLUGIN_NAME, 'XiangsuMcpExt']);
@@ -98,7 +103,7 @@ module.exports = class {
     path.join(dest, 'plugin.manifest.json'),
     JSON.stringify({ name: PLUGIN_NAME, version: PLUGIN_VERSION, description: 'Local RPC bridge for xiangsu-mcp-plus', requirements: { orionSDK: '', apis: {} }, entry: 'index.js', builderVersion: 1 }, null, 2),
   );
-  fs.writeFileSync(path.join(dest, MARKER), JSON.stringify({ package: name, version, code }, null, 2));
+  fs.writeFileSync(path.join(dest, MARKER), JSON.stringify({ package: name, version: installedVersion, code }, null, 2));
 
   const listPath = path.join(pluginRoot, 'plugins.config.json');
   let list = { plugins: [] };
@@ -110,5 +115,5 @@ module.exports = class {
   list.plugins.push({ name: PLUGIN_NAME, version: PLUGIN_VERSION, loadOnStartup: true });
   fs.writeFileSync(listPath, JSON.stringify(list, null, 2));
 
-  return { action: 'installed', plugin_root: pluginRoot, version, code, plugin: dest, removed, requires_window_reopen: true };
+  return { action: 'installed', plugin_root: pluginRoot, version: installedVersion, code, plugin: dest, removed, requires_window_reopen: true };
 }
