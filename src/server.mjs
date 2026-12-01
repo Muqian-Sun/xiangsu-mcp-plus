@@ -46,6 +46,8 @@ import { buildImageSheet } from './imagesheet.mjs';
 import { cropBuffer, exportAudio, imageMetaFromPng, isVideoPath, probeAudio, videoContactSheet } from './mediainfo.mjs';
 import { buildH5Bundle, subsetH5Font } from './h5.mjs';
 
+const { inspectProject } = createRequire(import.meta.url)('../editor-plugin/features/project_scene.cjs');
+
 const { INNOVATION_KINDS, MAX_MENU_PREVIEW, RANK_TYPES, RANK_FILTERS, EFFECT_SEARCH_KINDS, SEARCH_MAX, SCRIPT_TAGS, SCRIPT_MAX, AI3D_FACE_NUM, AI3D_IMAGE_LIMIT, AI3D_VIDEO_LIMIT, AI3D_MAX_RUNNING, AI3D_PRESET_MODELS, AI3D_HISTORY_PAGE, AR_VIDEO_MODES, AR_VIDEO_HISTORY_PAGE, AI_MAKEUP_IMAGE_LIMIT, AI_MAKEUP_HISTORY_PAGE, CUSTOM_GAN_SELECT_COUNT, IMAGE_MATTING_PARTS, AUDIO_SOURCE_MODES, AUDIO_SOURCE_ASSET_KINDS } = createRequire(
   import.meta.url,
 )('../editor-plugin/library.cjs');
@@ -646,6 +648,47 @@ export function createServer(deps = {}) {
       description: 'Create a blank Xiangsu project, saved to path on first save (the directory must not exist or must be empty). Needs any project window already open. Returns the new window pid and official instance_id. ' + QUIET_TEXT,
       shape: { path: z.string().min(1).describe('Absolute path of the folder to save the new project into.') },
       run: async (a) => text(await projects.create(a)),
+    },
+    {
+      name: 'project_rename',
+      keywords: '工程 改名 重命名 事务 恢复 rename project rollback',
+      description: 'Rename a CLOSED project using the native 9.9.1 transaction (folder, manifest name and recent files). inspect reads path/name/project_id without an editor. rename requires that project_id as expected_project_id and a caller-generated stable operation_id UUID; it prepares AND commits. Reuse the same ID/arguments after a lost response. status/commit/rollback recover that operation through any open editor window; rollback only works while prepared. Native prepare already moves the directory. not_found after expiry/app restart does not prove no change; inspect the filesystem before starting a new operation. Never closes a project automatically.',
+      shape: {
+        action: z.enum(['inspect', 'rename', 'status', 'commit', 'rollback']),
+        path: absPath('工程目录').optional(),
+        new_name: z.string().min(1).optional().describe('New sibling folder name; cannot move to a different parent.'),
+        expected_project_id: z.string().min(1).optional(),
+        operation_id: z.string().uuid().optional().describe('Generate before rename and retain for retries/status/recovery.'),
+      },
+      run: async (args) => {
+        if (args.action === 'inspect') return text(inspectProject(args.path));
+        if (args.action === 'rename' && args.path && args.new_name) {
+          const canonical = p => { try { return fs.realpathSync(p); } catch (_) { return path.resolve(p); } };
+          const paths = [args.path, path.join(path.dirname(args.path), args.new_name.trim())].map(canonical);
+          // Native IPC can resolve undefined on rejection. Give open-project failures a useful cause.
+          const open = (await openPaths()).find(p => paths.includes(canonical(p)));
+          if (open) throw Error(`PROJECT_OPEN: save and close ${open} before renaming`);
+        }
+        const result = await d.callPlugin('project_rename', args, await homeWindow({}));
+        return { ...text(result), ...(result.success === false ? { isError: true } : {}) };
+      },
+    },
+    {
+      name: 'managed_scene',
+      keywords: '受管 场景 批量 编辑 布局 接管 GUID scene managed batch adopt layout',
+      description: "Native 9.9.1 managed scene: types discovers supported object types and component property schemas (component_type for detail); query reads managed objects and missing mappings; apply executes commands and maintains Assets/scene.json; adopt explicitly registers existing objects by object_id + FULL raw object GUID, with native ownership checks. No whole-project adoption. commands use {command_type,params,alias?}; native validates their complete schemas. Examples: add_builtin_object params {object_type:\"2D Text\",name:\"title\",group_id:\"UI界面\"}; set_component params {guid:{\"$ref\":\"text\",\"component_type\":\"Text2D\"},properties:{input:\"Hello\"}}; set_scene_object params {guid,properties:{visible:false}}; delete_scene_object params {guid}. Same-batch references use {\"$ref\":\"alias\"}. Initial apply_layout uses items[{scene_object,layout:{mode:\"absolute\",x,y,width,height,pivot:{x:0.5,y:0.5}}}], x/y are centers on a 720x1280 canvas. Native business grouping/parent rules apply. Batches are NOT atomic: on success=false, inspect full results/command_index/internal/skipped and query before retrying. Never manually overwrite scene.json or its recovery file.",
+      shape: {
+        ...target,
+        action: z.enum(['types', 'query', 'apply', 'adopt']),
+        component_type: z.string().min(1).optional(),
+        commands: z.array(z.strictObject({ command_type: z.string().min(1), params: z.record(z.string(), z.unknown()), alias: z.string().min(1).optional() })).min(1).optional(),
+        targets: z.array(z.strictObject({ object_id: z.string().min(1), properties: z.array(z.string()).optional(), component_types: z.array(z.string()).optional(), component_guids: z.array(z.string()).optional() })).min(1).optional(),
+        objects: z.array(z.strictObject({ object_id: z.string().min(1), guid: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'Full raw object GUID required; simplified IDs are not accepted') })).min(1).optional(),
+      },
+      run: async ({ project_path, instance_id, ...params }) => {
+        const result = await d.callPlugin('managed_scene', params, { projectPath: await projects.resolveProjectPath({ project_path, instance_id }) });
+        return { ...text(result), ...(result.success === false ? { isError: true } : {}) };
+      },
     },
     {
       name: 'project_close',
