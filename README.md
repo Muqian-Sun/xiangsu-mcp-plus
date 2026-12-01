@@ -61,6 +61,7 @@
 | `managed_scene` | 发现原生对象类型和组件属性，查询受管场景、执行批量创建/编辑/布局/删除，按显式原始 GUID 接管已有对象 |
 | `managed_scene(action="layout")` | 按显式 GUID 只读查询布局快照、直接依赖及父级/画布越界像素量；可读未受管对象，不会自动接管或修正布局 |
 | `compile_check` | 按显式目标统一验收 TypeScript、材质和 VFX；保留原生诊断，资源按当前源码哈希等待编译票据并回查，失败不会被后续成功掩盖 |
+| `playthrough_test` | 按显式步骤自动试玩，采集截图与增量脚本日志，执行日志计数、JSON 状态值和截图差异断言，输出完整证据与报告 |
 | `image_view` | 看图 / 看视频画面：`img:` / `video:` 引用、URL 或本机路径放进 `images`；图片带宽高（PNG 含 `alpha_bbox`），视频用像塑 ffmpeg 抽 3×2 网格预览；可选 `crop`（0–1）；音频改用 `audio_probe`；一次最多 8 项，体积过大时列在 `not_returned` |
 | `image_sheet` | 多图网格拼图、PNG 透明边裁切（`trim_alpha`）、缩放与 `save_to`（不开像塑） |
 | `makeup_light_metrics` | 量妆容打光明暗（preset `H`/`G`/`ref` 或自定义 boxes），返回亮度比值与画框预览 |
@@ -177,6 +178,14 @@
 
 使用顺序示例：
 
+- 自动试玩回归：调用 `playthrough_test`，`steps` 包含唯一 `id`、`action`、可选 `wait_ms` 和 `checks`。动作支持 `wait/touch/touch_down/touch_up/drag/audio/human_action`；坐标为 0～1，截图始终取预览渲染结果。每个步骤等待新帧后截图并暂停，下一步继续播放。至少定义一个显式断言，准备步骤可不带断言；重复 ID、前向截图引用、没有断言的计划会在操作前拒绝。
+  - 日志计数：`{kind:"log",match:"exact",text:"ready",min:1,max:1}`；`contains` 为子串匹配，`max:0` 表示观察窗口内不得出现，`level` 可限定级别。
+  - 状态值：`{kind:"json_log",prefix:"STATE:",path:["score"],equals:1}`，要求步骤新日志中存在该前缀的合法 JSON，并取最后一个匹配值；路径缺失、格式损坏均失败，保留 `false/0/null` 语义。
+  - 截图差异：`{kind:"frame_diff",reference_step:"baseline",metric:"mean",min:0.01,region:{x:0.1,y:0.34,width:0.8,height:0.1}}`。引用必须是先前步骤；复用现有亮度差算法，指标范围 0～255，mean 保留两位小数、max 为整数。阈值由调用方提供，不自动判定视觉质量；0.01 只是该算法最小正 mean 表示值。
+- 试玩会重载并重置当前游戏运行状态，完成或失败后恢复原生输入配置与播放状态；录制中或已有会话时拒绝。工程切换会中止后续输入，清除本次运行标记，但不把旧输入配置恢复到新工程。清理失败、日志采集超限、证据损坏或默认策略下出现脚本 error 都不会判通过；有意测试错误日志时可显式设 `allow_script_errors=true`。音频 `duration_ms` 是有效窗口，截图后清除输入；窗口短于新帧取得时间会明确失败。
+- `human_action` 必须提供已存在的绝对本地视频 `file_path`，格式为 mp4/mov/m4v/hevc。工具按原生 `sha256-<digest>.<ext>` 约定准备到 `AgentPlayMaterials` 共享缓存后切换；`action_id` 只是可选标签，不是内置素材选择器。缓存沿用原生素材准备流程的持久缓存行为。
+- 日志使用原生订阅并屏蔽注册时的历史缓存回放，启动日志只存档，步骤断言只看步骤期间新到达的日志。事件时间与接收时间都保存；渲染器异步交付可能延迟，按用例设置 `wait_ms` 留足观察窗口。`max_logs` 默认 500，沿用原生日志查询上限；`max_log_chars` 默认 1000000 是初始采集预算，溢出会失败。`timeout_ms` 默认 60000 是初始主动执行预算，上限 300000 参照原生试玩回合预算；RPC 另留 180000 ms 启停余量。这些工具预算尚未压力标定，后续按实机耗时与截断记录调整；预算在原生操作边界检查，不强制取消已经发出的原生操作。
+- 返回 `report_file/evidence_file` 和逐步截图路径；默认临时目录沿用 24 小时保留策略，`save_to` 可指定长期存放父目录，每次运行创建独立子目录。`summary.passed/failed` 为断言计数，步骤是否完整执行还须看 `executed/steps` 与逐项状态；顶层 `success` 同时要求全部步骤、断言、日志采集与清理通过。
 - 布局诊断：`managed_scene(action="layout", objects=[{object_id:"title",guid:"完整原始 GUID"}])`。`object_id` 是本次报告的标签，GUID 由原生校验当前工程归属；读取不会登记受管映射。返回原生 `snapshot`（矩形、父级矩形/缩放、锚点、pivot、缩放和祖先依赖）、`direct_dependencies`（自身直接依赖）和 `overflow_pixels.parent/canvas`（四边超出的像素量）。坐标为原生 720×1280 画布，直接用最终矩形计算，不再次乘缩放，不额外加容差或安全区阈值。`success=true` 仅表示测量成功，越界数值是诊断信息，不代表布局错误或自动验收通过。原生仅支持其可求逆的二维正交布局；旋转、无 ScreenTransform 或不支持的父级投影会报原生错误，仍返回可取得的依赖，其余对象继续检查。明确指定工程时在原生入口再次核对目标路径；执行中工程切换后中止剩余对象并明确返回 `not_run`。任何无法完整测量的目标都会返回 MCP `isError=true`，报告保留可用数据及逐项原生错误。
 - 编译验收：`compile_check(targets=[{kind:"typescript"},{kind:"material",asset_path:"Assets/Materials/Probe.omtl"},{kind:"vfx",asset_path:"Assets/VFXSources/Probe.vfxsrc"}])`。TypeScript 默认用工程内 `tsconfig.json`，可传 `tsconfig_path`；使用原生 OTSC、`noEmit=true`、关闭增量缓存，按退出码和原生结果判定。材质和 VFX 通过原生哈希函数读取当前源码版本（VFX 包括 loose package），等待对应票据后再次核对哈希；超时、缺失、失败、被新版本替代或源码改变都不算通过。目标路径须在当前工程内，支持绝对路径及工程相对路径。普通失败仍会检查后续目标；切换工程或保存路径改变则中止后续目标，并返回明确的 `not_run` 原因。返回 `summary` 和逐项 `native` 完整回执，任何未通过项都会设置 MCP `isError=true`。`timeout_ms` 是每个目标的时间预算，默认 60000 ms，沿用原生 OTSC 默认值；RPC 总等待另留 5000 ms 通信余量（暂定值，尚未做压力标定；后续按实机耗时和超时记录调整）。TypeScript 遵循原生进程验收语义，不保证并发编辑期间的不可变源码快照；原生输出截断时会明确提示。
 - DSL 大回执：保留编译状态、源码哈希、诊断/警告、命令索引、内部步骤及未知字段；超过现有 8000 字符阈值时先将完整原文保存到 `full_result_file`，只将较大的 `content/source/source_text/source_files/code` 回显替换为带路径和长度的省略标记。可按返回路径读取原文；文件沿用输出目录的 24 小时保留策略。普通小回执及 MCP 错误仍沿用原处理方式。

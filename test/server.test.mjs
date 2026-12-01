@@ -97,6 +97,7 @@ const OWN = [
   'pipeline_refresh',
   'pipeline_work',
   'pipeline_works',
+  'playthrough_test',
   'preview_actions',
   'preview_audio_test',
   'preview_frames',

@@ -30,6 +30,17 @@ const PROJECT = [[M.ef, 'ProjectManager.getInstance']];
 
 // Simple features have one dependency list; multi-operation features check only the operation used.
 const REQUIRED = {
+  playthrough: {
+    run: [[M.ef, 'Project.getCurrent'], [M.preview, 'PreviewManager.getInstance'], [M.preview, 'PreviewStreamState.Paused'], [M.orionui, 'LogLevel.error'], [M.businessLog, 'logService.registerCallback'], [M.commands, 'CommandExecutor.getCommand'], [M.humanActionService, 'AgentHumanActionService.prototype.beginSession'], [M.humanActionService, 'AgentHumanActionService.prototype.restoreSession'], [M.humanActionService, 'AgentHumanActionService.prototype.clearSession'], [M.playthroughController, 'AgentPlaythroughSessionController.prototype.beginSession'], [M.playthroughController, 'AgentPlaythroughSessionController.prototype.restoreSession'], [M.playthroughRuntime, 'isAgentPlaythroughRuntimeSessionActive'], [M.playthroughRuntime, 'deactivateAgentPlaythroughRuntimeSession'], [M.events, 'BusinessEventManager.TypeGuard']],
+    logs: [[M.consoleLogsCommand, 'GetConsoleLogsCommand.prototype.isScriptRelevantLog']],
+    wait: [],
+    touch: [command('previewTouch'), command('previewTouchUp')],
+    touch_down: [command('previewTouchDown'), command('previewTouchUp')],
+    touch_up: [command('previewTouchUp')],
+    drag: [command('previewDrag'), command('previewTouchUp')],
+    audio: [[M.playAudio, 'AgentPlayAudioInputService.prototype.setPlayAudioInput'], [M.playAudio, 'AgentPlayAudioInputService.prototype.clearPlayAudioInput']],
+    human_action: [[M.humanActionService, 'AgentHumanActionService.prototype.switchHumanAction'], [M.ef, 'Resource.EditorFoundation.env.getSharedResourcesPath'], command('pausePreview')],
+  },
   compilation: {
     context: [[M.ef, 'Project.getCurrent']],
     typescript: [[M.commands, 'CommandExecutor.executeCommand'], [M.otscCommand, 'RunOtscCheckCommand.prototype.execute']],
