@@ -97,6 +97,10 @@ const M = {
   otscCommand: '@orion/Business/McpTool/Commands/RunOtscCheckCommand',
   layoutSnapshot: '@orion/Business/SceneEditing/GetLayoutSnapshotCommand',
   layoutDependencies: '@orion/Business/SceneEditing/GetLayoutDependenciesCommand',
+  businessLog: '@orion/Business/BusinessCommon/Log',
+  humanActionService: '@orion/Business/Agent/EHCommand/AgentHumanActionService',
+  playthroughController: '@orion/Business/Agent/EHCommand/AgentPlaythroughSessionController',
+  consoleLogsCommand: '@orion/Business/McpTool/Commands/GetConsoleLogsCommand',
 };
 
 // Where this plugin keeps its own files (import records, preview strips) outside any project.

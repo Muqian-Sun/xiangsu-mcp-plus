@@ -45,6 +45,7 @@ import { compactEditByDslResult, normalizeIntention, normalizeOfficialArgs, prec
 import { buildImageSheet } from './imagesheet.mjs';
 import { cropBuffer, exportAudio, imageMetaFromPng, isVideoPath, probeAudio, videoContactSheet } from './mediainfo.mjs';
 import { buildH5Bundle, subsetH5Font } from './h5.mjs';
+import { playthroughStep, validatePlaythrough, buildPlaythroughReport } from './playthrough.mjs';
 
 const { inspectProject } = createRequire(import.meta.url)('../editor-plugin/features/project_scene.cjs');
 const { DEFAULT_TIMEOUT_MS: COMPILE_TIMEOUT_MS } = createRequire(import.meta.url)('../editor-plugin/features/compilation.cjs');
@@ -2911,6 +2912,28 @@ export function createServer(deps = {}) {
         };
         if ((await openPaths()).some((p) => real(p) === real(project_dir))) throw Error(`PROJECT_OPEN: ${project_dir} is open in an editor window, which would overwrite main.scene on its next save; save_project and project_close it first`);
         return text(setSceneLayers(project_dir, { objects, cameras }));
+      },
+    },
+    {
+      name: 'playthrough_test',
+      keywords: '自动 试玩 回归 验收 断言 触摸 音频 动作 截图 日志 playthrough regression test',
+      description: 'Run one explicit preview regression case in a fresh native input/runtime session. Ordered wait/touch/drag/audio/human_action steps produce screenshots and new script logs; checks support exact/substring log counts, prefixed JSON-log values, and frame luma differences against an earlier step. At least one explicit assertion is required; no automatic visual pass judgement. Startup logs are archived separately from step-local assertions. Source and scene files are not edited, but preview/game state is reset by session reloads. Native recording or another test session is refused. Input configuration and playback state are restored on exit; cleanup failure or incomplete log capture fails the report. A project switch aborts remaining steps and avoids restoring inputs into the new project. Read report_file/evidence_file and frame paths for details. Frame thresholds use the existing mean/max luma difference (0..255), supplied by the caller. timeout_ms covers active execution with cooperative checks at native operation boundaries; native setup/cleanup uses additional RPC time.',
+      shape: {
+        ...target,
+        steps: z.array(playthroughStep).min(1).max(MAX_FRAMES),
+        timeout_ms: z.number().int().positive().max(300000).optional().describe('Active-run budget, default 60000 ms (initial tool configuration; adjust for authored case).'),
+        max_logs: z.number().int().positive().optional().describe('Default 500, matching the native log query maximum; capture overflow fails.'),
+        max_log_chars: z.number().int().positive().optional().describe('Default 1000000 total log content characters (initial capture budget); overflow fails.'),
+        allow_script_errors: z.boolean().optional().describe('Default false: any newly captured native script error fails, even if explicit checks passed.'),
+        save_to: saveTo,
+      },
+      run: async ({ project_path, instance_id, steps, timeout_ms = 60000, max_logs = 500, max_log_chars = 1000000, allow_script_errors = false, save_to }) => {
+        validatePlaythrough(steps, timeout_ms);
+        const projectPath = await projects.resolveProjectPath({ project_path, instance_id });
+        const dir = save_to ? fs.mkdtempSync(path.join(saveDir(save_to), 'playthrough-')) : d.framesDir();
+        const execution = await d.callPlugin('playthrough_run', { steps, expected_project_path: projectPath, timeout_ms, max_logs, max_log_chars }, { projectPath, timeoutMs: timeout_ms + 180000 });
+        const report = await buildPlaythroughReport(steps, execution, { dir, allow_script_errors });
+        return { ...text(report), ...(!report.success ? { isError: true } : {}) };
       },
     },
     {
