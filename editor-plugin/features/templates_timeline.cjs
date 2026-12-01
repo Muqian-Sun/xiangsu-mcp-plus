@@ -465,26 +465,37 @@ const methods = {
       return { source: 'live', components };
     }
     this.ensureCompatible('templatesTimeline', `graph_live_${action}`);
-    const fields = await liveProperties(this, component_guid);
-    if (action === 'inspect') return { source: 'live', component_guid, dynamic_properties: fields };
-    if (typeof param_name !== 'string' || !param_name.trim()) throw Error('INVALID_ARGUMENTS: param_name is required');
-    if (value === undefined) throw Error('INVALID_ARGUMENTS: value is required');
-    const field = fields.find(p => p.property === param_name);
-    if (!field) throw Error(`GRAPH_PARAM_NOT_FOUND: ${param_name}; available: ${fields.map(p => p.property).join(', ') || '(none)'}`);
-    if (field.readonly) throw Error(`GRAPH_PARAM_READONLY: ${param_name}`);
-    if (field.error || !field.value?.type) throw Error(`GRAPH_PARAM_UNAVAILABLE: ${param_name}: ${field.error || 'missing serialized type'}`);
-    const undo = this.mod(M.ef).UndoSystem.instance;
-    undo.start(`graph_params: ${param_name}`);
-    let result;
-    try {
-      result = await surfaceCommand(this, 'SetSurfaceGraphProperties', { guid: component_guid, properties: [{ property: param_name, value: { ...field.value, data: value } }] });
-    } finally {
-      undo.end();
-    }
-    const changes = result.changes;
-    const after = (await liveProperties(this, component_guid)).find(p => p.property === param_name);
-    if (!Array.isArray(changes) || changes.length !== 1 || changes[0].property !== param_name || !Object.hasOwn(changes[0], 'newValue') || after?.error || !after?.value || !isDeepStrictEqual(after.value.data, changes[0].newValue)) throw Error(`GRAPH_PARAM_NOT_APPLIED: ${param_name}: live readback does not match the native change receipt`);
-    return { source: 'live', component_guid, updated: true, before: field, param: after, changes };
+    const run = async () => {
+      const fields = await liveProperties(this, component_guid);
+      if (action === 'inspect') return { source: 'live', component_guid, dynamic_properties: fields };
+      if (typeof param_name !== 'string' || !param_name.trim()) throw Error('INVALID_ARGUMENTS: param_name is required');
+      if (value === undefined) throw Error('INVALID_ARGUMENTS: value is required');
+      const field = fields.find(p => p.property === param_name);
+      if (!field) throw Error(`GRAPH_PARAM_NOT_FOUND: ${param_name}; available: ${fields.map(p => p.property).join(', ') || '(none)'}`);
+      if (field.readonly) throw Error(`GRAPH_PARAM_READONLY: ${param_name}`);
+      if (field.error || !field.value?.type) throw Error(`GRAPH_PARAM_UNAVAILABLE: ${param_name}: ${field.error || 'missing serialized type'}`);
+      const undo = this.mod(M.ef).UndoSystem.instance;
+      undo.start(`graph_params: ${param_name}`);
+      let result;
+      try {
+        result = await surfaceCommand(this, 'SetSurfaceGraphProperties', { guid: component_guid, properties: [{ property: param_name, value: { ...field.value, data: value } }] });
+      } finally {
+        undo.end();
+      }
+      const changes = result.changes;
+      const after = (await liveProperties(this, component_guid)).find(p => p.property === param_name);
+      if (!Array.isArray(changes) || changes.length !== 1 || changes[0].property !== param_name || !Object.hasOwn(changes[0], 'newValue') || after?.error || !after?.value || !isDeepStrictEqual(after.value.data, changes[0].newValue)) throw Error(`GRAPH_PARAM_NOT_APPLIED: ${param_name}: live readback does not match the native change receipt`);
+      return { source: 'live', component_guid, updated: true, before: field, param: after, changes };
+    };
+    if (action === 'inspect') return run();
+    const EF = this.mod(M.ef), project = EF.Project.getCurrent();
+    if (!project?.path) throw Error('NO_ACTIVE_PROJECT');
+    const projectPath = project.path;
+    // Share the editor's project lock across plugin reloads and Library instances.
+    return this.mod(M.sceneStateStore).withSceneStateLock(projectPath, () => {
+      if (EF.Project.getCurrent() !== project || project.path !== projectPath) throw Error('PROJECT_CONTEXT_CHANGED: the target project changed while waiting for a live parameter write');
+      return run();
+    });
   },
 
   async graphParams({ action, graph_path, component_guid, param_name, value, live = false } = {}) {

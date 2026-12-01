@@ -174,7 +174,7 @@
 使用顺序示例：
 
 - AI 素材能力：`editor_capabilities(ai_profile="material_image")` 或 `material_video` 查询当前账号风格，再带返回的 `algorithm_id` 查询字段、默认值、参考图数量/大小、输出限制和 `capability_revision`。这些目录不缓存，离线概览仍可用；生成沿用官方 `dyeh_ai_assets_tools`。列表支持 `limit` 与原样传回的 `page_token`；若官方报告还有结果却没有返回游标，会明确提示当前列表不完整。
-- 画面实时调参：`graph_params(action="inspect", live=true)` 列出当前 SurfaceGraphScript 及原始 `component_guid` → 带该 GUID 再 `inspect` 读取实际字段 → `set` 使用返回的 `property` 作为 `param_name`，传原始值（如 `false`）。使用本工具返回的 GUID，官方 `inspect` 的 `c1` 等简化 ID 不能直接传入原生命令。参数受当前检查器约束，未知或只读字段明确报错；设置返回修改前字段、原生回执及独立回读。原来的文件参数模式继续使用 `graph_path`。
+- 画面实时调参：`graph_params(action="inspect", live=true)` 列出当前 SurfaceGraphScript 及原始 `component_guid` → 带该 GUID 再 `inspect` 读取实际字段 → `set` 使用返回的 `property` 作为 `param_name`，传原始值（如 `false`）。使用本工具返回的 GUID，官方 `inspect` 的 `c1` 等简化 ID 不能直接传入原生命令。参数受当前检查器约束，未知或只读字段明确报错；设置返回修改前字段、原生回执及独立回读。同一工程的写入串行执行；排队时若切换工程或保存路径发生变化，会报 `PROJECT_CONTEXT_CHANGED`，需要重新定位目标。原来的文件参数模式继续使用 `graph_path`。
 - 音源制作：`audio_source_config` → `audio_source_generate` → `audio_source_task`（完成后传 `save_to` 下载）→ `audio_probe` / `audio_render`（按需处理）→ `audio_template_prepare`。准备投稿时，将包清单、图标和展示视频交给 `audio_source_submit_prepare`，核对返回的账号、名称、资源和检查结果，再按用户明确的投稿指令调用 `audio_source_submit`。仅需素材上传时可单独使用 `audio_source_review` / `audio_source_upload`。制作、准备和提交工具均无需手机或模拟器；真实投稿及审核尚未线上验收。
 - 套用官方素材：`library_search` → `image_view` 看 `cover_ref` → `library_apply` → `capture_preview` → `save_project`。
 - 读别人的工程：`works_search`（或 `works_list`）→ `image_view` 看 `cover_ref` / `gif_ref` → `works_download` → 按返回的 `outline.key_files` 读 `effect.dyehpj`、`Assets/` 下的场景和 `Graph/` 下的脚本 → `works_cleanup`。

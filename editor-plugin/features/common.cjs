@@ -90,6 +90,7 @@ const M = {
   ehCommandManager: '@orion/Business/Agent/EHCommand/EHCommandManager',
   commands: '@orion/orion-sdk/Command',
   surfaceGraphCommands: '@orion/Business/McpTool/Commands/SurfaceGraphPropertiesCommands',
+  sceneStateStore: '@orion/Business/Agent/SceneOps/SceneStateStore',
 };
 
 // Where this plugin keeps its own files (import records, preview strips) outside any project.

@@ -11,7 +11,9 @@ function setup(options = {}) {
     { property: 'caption', type: 'String', readonly: false, value: { type: 'String', data: 'hello' } },
     { property: 'locked', type: 'Number', readonly: true, value: { type: 'Number', data: 1 } },
   ];
-  const calls = [], undo = [];
+  const calls = [], undo = [], locks = [];
+  const projectState = { current: { path: '/tmp/live-graph-project' } };
+  let tail = Promise.resolve();
   class Get { executeSync() {} }
   class Set { executeSync() {} }
   const modules = {
@@ -25,10 +27,14 @@ function setup(options = {}) {
       return { data: { output: { guid: args.guid, changes: [{ property: update.property, oldValue: 0.5, newValue: next }] } } };
     } } },
     [M.surfaceGraphCommands]: { GetSurfaceGraphPropertiesCommand: Get, SetSurfaceGraphPropertiesCommand: Set },
-    [M.ef]: { UndoSystem: { instance: { start: label => undo.push(['start', label]), end: () => undo.push(['end']) } } },
+    [M.ef]: { Project: { getCurrent: () => projectState.current }, UndoSystem: { instance: { start: label => undo.push(['start', label]), end: () => undo.push(['end']) } } },
+    [M.sceneStateStore]: { withSceneStateLock: (projectPath, run) => {
+      locks.push(projectPath);
+      const result = tail.then(run); tail = result.catch(() => {}); return result;
+    } },
   };
   const lib = new Library(name => { if (!modules[name]) throw Error('MODULE_NOT_FOUND: ' + name); return modules[name]; });
-  return { lib, calls, undo, fields, modules };
+  return { lib, calls, undo, fields, modules, locks, projectState };
 }
 
 test('live inspect returns the Inspector fields and constraints without file/project dependencies', async () => {
@@ -39,6 +45,10 @@ test('live inspect returns the Inspector fields and constraints without file/pro
   assert.deepEqual(out, { source: 'live', component_guid: 'component-real', dynamic_properties: fields });
   assert.deepEqual(calls, [['GetSurfaceGraphProperties', { guid: 'component-real' }]]);
   await assert.rejects(lib.graphParams({ action: 'set', component_guid: 'component-real', param_name: 'amount', value: 0 }), /INCOMPATIBLE_EDITOR/);
+  const missingLock = setup();
+  delete missingLock.modules[M.sceneStateStore];
+  assert.equal((await missingLock.lib.graphParams({ action: 'inspect', component_guid: 'c' })).source, 'live');
+  await assert.rejects(missingLock.lib.graphParams({ action: 'set', component_guid: 'c', param_name: 'amount', value: 0 }), /INCOMPATIBLE_EDITOR.*withSceneStateLock/);
 });
 
 test('live discovery returns usable raw GUIDs and only SurfaceGraphScript components', async () => {
@@ -88,4 +98,43 @@ test('ignored writes, native failures and malformed reads fail loudly with the u
   }
   const { lib } = setup({ malformed: true });
   await assert.rejects(lib.graphParams({ action: 'inspect', component_guid: 'c' }), /GRAPH_LIVE_BAD_RESPONSE/);
+});
+
+test('concurrent live writes keep independent undo transactions', async () => {
+  const { lib, undo, locks } = setup();
+  await Promise.all([
+    lib.graphParams({ action: 'set', component_guid: 'component-real', param_name: 'amount', value: 0.2 }),
+    lib.graphParams({ action: 'set', component_guid: 'component-real', param_name: 'loop', value: false }),
+  ]);
+  assert.deepEqual(undo.map(entry => entry[0]), ['start', 'end', 'start', 'end']);
+  assert.deepEqual(locks, ['/tmp/live-graph-project', '/tmp/live-graph-project']);
+});
+
+test('separate Library instances serialize writes to the same field and recover after a failed write', async () => {
+  const { lib, undo } = setup(), other = new Library(lib.mod);
+  const results = await Promise.all([
+    lib.graphParams({ action: 'set', component_guid: 'c', param_name: 'amount', value: 0.2 }),
+    other.graphParams({ action: 'set', component_guid: 'c', param_name: 'amount', value: 0.8 }),
+  ]);
+  assert.deepEqual(results.map(r => r.param.value.data), [0.2, 0.8]);
+  assert.deepEqual(undo.map(entry => entry[0]), ['start', 'end', 'start', 'end']);
+  const recovered = await Promise.allSettled([
+    lib.graphParams({ action: 'set', component_guid: 'c', param_name: 'locked', value: 0 }),
+    other.graphParams({ action: 'set', component_guid: 'c', param_name: 'amount', value: 0.4 }),
+  ]);
+  assert.equal(recovered[0].status, 'rejected');
+  assert.equal(recovered[1].value.param.value.data, 0.4);
+});
+
+test('queued writes reject a changed project before inspecting or mutating it', async () => {
+  for (const change of [state => { state.current = { path: '/tmp/other-project' }; }, state => { state.current.path = '/tmp/renamed-project'; }]) {
+    const { lib, projectState, calls, undo } = setup();
+    const pending = lib.graphParams({ action: 'set', component_guid: 'c', param_name: 'amount', value: 0.2 });
+    change(projectState);
+    await assert.rejects(pending, /PROJECT_CONTEXT_CHANGED/);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(undo, []);
+  }
+  const noProject = setup(); noProject.projectState.current = null;
+  await assert.rejects(noProject.lib.graphParams({ action: 'set', component_guid: 'c', param_name: 'amount', value: 0.2 }), /NO_ACTIVE_PROJECT/);
 });
