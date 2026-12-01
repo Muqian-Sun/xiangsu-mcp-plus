@@ -212,6 +212,12 @@ const methods = {
       const updates = Object.entries(properties).map(([property, data]) => ({ property, value: { type: propMap.get(property).type, data } }));
       const setRes = await ehm.setAsset(resolvedGuid, updates);
       assertNoErrorResult(setRes, 'SET_ASSET_PROPERTIES_FAILED');
+      const changes = setRes?.changes;
+      if (!Array.isArray(changes)) throw Error('SET_ASSET_PROPERTIES_FAILED: missing native change receipt');
+      const failures = changes.filter(change => change?.error);
+      if (failures.length) throw Error(`SET_ASSET_PROPERTIES_FAILED: ${JSON.stringify(failures)}`);
+      const receipts = new Map(changes.map(change => [change?.property, change]));
+      if (receipts.size !== changes.length || receipts.size !== updates.length || updates.some(({ property }) => !receipts.has(property) || !Object.hasOwn(receipts.get(property), 'newValue'))) throw Error('SET_ASSET_PROPERTIES_FAILED: invalid native change receipt');
 
       const afterAsset = await ehm.getAsset(resolvedGuid);
       if (!afterAsset) throw Error(`ASSET_NOT_FOUND: ${resolvedGuid} disappeared after set`);

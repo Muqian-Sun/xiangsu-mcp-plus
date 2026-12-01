@@ -70,16 +70,20 @@ function createSetup(opts = {}) {
     }
     async setAsset(guid, props) {
       calls.push(["setAsset", guid, structuredClone(props)]);
-      if (opts.dropWrite) return { success: true };
+      if (Object.hasOwn(opts, 'setReply')) return opts.setReply;
       const target = assets.get(guid);
       if (!target) return { success: false, error: 'not found' };
       const fields = target.properties ?? target;
+      const changes = [];
       for (const { property, value } of props) {
         assert.equal(value.type, fields[property].type);
-        if ('value' in fields[property]) fields[property].value = value.data;
-        else fields[property].data = value.data;
+        changes.push({ property, oldValue: fields[property].value ?? fields[property].data, newValue: value.data });
+        if (!opts.dropWrite) {
+          if ('value' in fields[property]) fields[property].value = value.data;
+          else fields[property].data = value.data;
+        }
       }
-      return { success: true };
+      return { guid, changes };
     }
     async addPackage(pkgPath) {
       calls.push(['addPackage', pkgPath]);
@@ -199,6 +203,24 @@ test('setAsset receives typed property updates from native serialized metadata',
   ]]);
   assert.equal(result.asset.enableMipmap.data, true);
   assert.equal(result.asset.filterMin.data, 'Nearest');
+});
+
+test('assetProperties rejects native field errors even when the requested value already matches', async () => {
+  const { lib, calls } = createSetup({ setReply: { guid: 'guid-tex-1', changes: [{ property: 'sRGB', error: 'native field rejected' }] } });
+  await assert.rejects(lib.assetProperties({ action: 'set', guid: 'guid-tex-1', properties: { sRGB: true } }), /SET_ASSET_PROPERTIES_FAILED.*native field rejected/);
+  assert.equal(calls.filter(c => c[0] === 'setAsset').length, 1);
+  assert.equal(calls.filter(c => c[0] === 'getAsset').length, 1, 'the native rejection is reported before another read');
+});
+
+test('assetProperties requires one successful native receipt per requested field', async () => {
+  for (const setReply of [undefined, {}, { changes: [] },
+    { changes: [{ property: 'sRGB', newValue: true }, { property: 'sRGB', newValue: true }] },
+    { changes: [{ property: 'wrong', newValue: true }] },
+    { changes: [{ property: 'sRGB', oldValue: true }] },
+  ]) {
+    const { lib } = createSetup({ setReply });
+    await assert.rejects(lib.assetProperties({ action: 'set', guid: 'guid-tex-1', properties: { sRGB: true } }), /SET_ASSET_PROPERTIES_FAILED.*native change receipt/);
+  }
 });
 
 test('METHODS table registers all three WS-3 tools', () => {
