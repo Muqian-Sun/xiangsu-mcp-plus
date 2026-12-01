@@ -133,26 +133,10 @@ export function precheckEditByDsl(commands) {
 // Picked: keeps ordinary batch outputs intact while compacting 20-46 KB import/script echo payloads.
 export const DSL_COMPACT_CHARS = 8000;
 
-function compactResultItem(item) {
-  if (!isPlainObject(item)) return item;
-  const slim = {};
-  for (const k of ['command_type', 'status', 'alias', 'error']) {
-    if (item[k] !== undefined) slim[k] = item[k];
-  }
-  const r = item.result;
-  if (isPlainObject(r)) {
-    const keep = {};
-    for (const k of ['guid', 'object_guid', 'component_guid', 'resource_guid', 'path', 'name', 'changes', 'created', 'updated']) {
-      if (r[k] !== undefined) keep[k] = r[k];
-    }
-    if (Object.keys(keep).length) slim.result = keep;
-  } else if (r !== undefined && typeof r !== 'object') {
-    slim.result = r;
-  }
-  return slim;
-}
+// Only source echoes are replaceable. Unknown fields, diagnostics and batch identities stay intact.
+const SOURCE_ECHO_KEYS = new Set(['content', 'source', 'source_text', 'source_files', 'code']);
 
-export function compactEditByDslResult(res, { maxChars = DSL_COMPACT_CHARS } = {}) {
+export function compactEditByDslResult(res, { maxChars = DSL_COMPACT_CHARS, saveFullResult }) {
   if (!res || res.isError || !Array.isArray(res.content) || !res.content.every((c) => c.type === 'text')) return res;
   const body = res.content.map((c) => c.text).join('\n');
   if (body.length <= maxChars) return res;
@@ -163,15 +147,20 @@ export function compactEditByDslResult(res, { maxChars = DSL_COMPACT_CHARS } = {
     return res;
   }
   if (!isPlainObject(parsed) || !Array.isArray(parsed.results)) return res;
+  const full_result_file = saveFullResult(body);
+  // JSON input is already acyclic. The replacer handles nested source echoes without pruning any
+  // unrecognised result fields; the complete original body remains retrievable through this file.
+  const results = JSON.parse(JSON.stringify(parsed.results, (key, value) => {
+    if (!SOURCE_ECHO_KEYS.has(key) || value === null || value === undefined) return value;
+    const chars = typeof value === 'string' ? value.length : JSON.stringify(value).length;
+    return chars > maxChars ? { omitted: true, chars, full_result_file } : value;
+  }));
   const compacted = {
-    success: parsed.success,
-    status: parsed.status,
-    executed: parsed.executed,
-    failed: parsed.failed,
-    skipped: parsed.skipped,
+    ...parsed,
     compacted: true,
     original_chars: body.length,
-    results: parsed.results.map(compactResultItem),
+    full_result_file,
+    results,
   };
-  return { content: [{ type: 'text', text: JSON.stringify(compacted, null, 2) }] };
+  return { ...res, content: [{ type: 'text', text: JSON.stringify(compacted, null, 2) }] };
 }

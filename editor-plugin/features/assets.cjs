@@ -30,6 +30,12 @@ const PROJECT = [[M.ef, 'ProjectManager.getInstance']];
 
 // Simple features have one dependency list; multi-operation features check only the operation used.
 const REQUIRED = {
+  compilation: {
+    context: [[M.ef, 'Project.getCurrent']],
+    typescript: [[M.commands, 'CommandExecutor.executeCommand'], [M.otscCommand, 'RunOtscCheckCommand.prototype.execute']],
+    material: [[M.commands, 'CommandExecutor.executeCommand'], [M.compilationBridge, 'readResourceSourceHash'], [M.compilationCommands, 'WaitForResourceCompilationCommand.prototype.execute']],
+    vfx: [[M.commands, 'CommandExecutor.executeCommand'], [M.compilationBridge, 'readResourceSourceHash'], [M.compilationCommands, 'WaitForResourceCompilationCommand.prototype.execute']],
+  },
   projectRename: {
     inspect: [],
     rename: [command('prepareProjectRename'), command('commitProjectRename')],
