@@ -326,7 +326,7 @@ Cursor 等用 JSON 配置的客户端：
 }
 ```
 
-服务每次启动时检查编辑器插件，没装、版本比自己旧或者插件指向的代码已经不在时，自动装到 `~/Library/Application Support/DouyinAR/Plugins/v<编辑器版本>/Local`（像塑升级后换了版本目录也会自动补装）；已装的是同版本或更新的就不动，所以同一台机器上开着几个不同来源的服务也不会来回覆盖。插件按绝对路径加载代码，而 `npx` 的缓存随时可能被清理，所以从 `npx` 运行时会先把 `editor-plugin/` 复制到 `~/.xiangsu-mcp-plus/editor-plugin/<版本>/`，插件加载那份复制；从源码目录或 `npm install -g` 的目录运行时直接加载原处，不要挪动。安装结果（新装、未动或失败原因，例如像塑没装或还没启动过）在 `ext_status` 的 `plugin_install` 里。
+服务每次启动时检查编辑器插件，没装、版本比自己旧或者插件指向的代码已经不在时，自动装到 `~/Library/Application Support/DouyinAR/Plugins/v<编辑器版本>/Local`（像塑升级后换了版本目录也会自动补装）；已装的是同版本或更新的就保留代码，因此几个不同来源的 Plus 服务不会来回覆盖。若发现旧名 `XiangsuMcpExt` 插件，会清理旧名并重新登记，同时保留已安装的较新代码。插件按绝对路径加载代码，而 `npx` 的缓存随时可能被清理，所以从 `npx` 运行时会先把 `editor-plugin/` 复制到 `~/.xiangsu-mcp-plus/editor-plugin/<版本>/`，插件加载那份复制；从源码目录或 `npm install -g` 的目录运行时直接加载原处，不要挪动。安装结果（新装、未动或失败原因，例如像塑没装或还没启动过）在 `ext_status` 的 `plugin_install` 里。
 
 插件只在安装后**新打开的工程窗口**里加载；第一次装好后，已开着的窗口要保存后重开。
 
@@ -355,12 +355,17 @@ claude mcp add -s user xiangsu -- "$(which node)" "$PWD/src/server.mjs"
 
 ### 更新后怎么生效
 
+版本变化见 [更新记录](CHANGELOG.md)。升级到 0.10.0 时，先停止旧版 MCP 服务，再启动新版；需要固定版本时，把 `npx` 的包参数改为 `@muqian/xiangsu-mcp-plus@0.10.0`。服务启动后自动检查并升级插件，再保存并重开需要加载新插件的工程窗口。插件清单仍为 `0.3.0`，实际升级比较的是 `install.json` 中的 npm 包版本。0.9.0 仍使用旧名 `XiangsuMcpExt`，不要同时启动；新版会清理旧名插件，保留旧状态目录。
+
+0.9.0 之后工具目录已调整：AI 工具按功能族合并，旧账号取数和 `ops_*` 工具下架，客户端应刷新工具列表并通过 `tool_search` / `tool_describe` 重新发现。
+
 - 改 `editor-plugin/library.cjs` 或 `editor-plugin/features/*.cjs`：插件在下次调用时按修改时间自动重载，不用重开窗口；改坏了返回 `LIBRARY_RELOAD_FAILED`，旧版本继续运行。新增插件方法写进对应 feature 的 `METHODS`。
 - 改 `editor-plugin/runtime.cjs`：重开工程窗口。
 - 改 `src/`：在 MCP 客户端里重启这个服务。
 
 ## 开发
 
+- `npm run check:package`：打出真实 npm 包，在隔离目录全新安装并验证 MCP 握手、工具目录与离线 PNG 渲染；从 npm 0.9.0 升级插件，验证防降级、强制重装及 npx 缓存删除后的加载。需要联网下载 npm 依赖，不会改本机像塑插件或 MCP 配置。加 `-- /absolute/artifacts-dir` 可保留产物与报告，用于实机验收。
 - `npm test`：用模拟的编辑器模块测插件逻辑；画图的测试用 `test/fixtures/` 里裁出的思源黑体子集（SIL OFL，协议在同目录），CI 机器上没有中文字体也能跑；用 jsdom 按线上结构搭的提交页测填写和送审流程；用内存传输测 MCP 工具、官方转发、工程窗口编排。
 - `node scripts/mcp-call.mjs <tool> '<json>' [...]`：新起一个服务按顺序调工具，图片写到 `<临时目录>/xs-mcp-call/` 下每次运行一个子目录（一小时后清理）。`scripts/official-call.mjs` 直调官方 MCP，图片同样放在 `xs-official-call/` 下。
 - `node scripts/call.mjs <method> '<json>' [--pid N]`：直调插件。

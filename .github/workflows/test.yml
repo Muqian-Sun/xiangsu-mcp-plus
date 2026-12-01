@@ -22,3 +22,5 @@ jobs:
       - run: npm test
         env:
           XIANGSU_TEST_FFMPEG_DIR: /usr/bin
+      - name: Check published package and upgrade
+        run: npm run check:package

@@ -1,9 +1,9 @@
 {
   "name": "@muqian/xiangsu-mcp-plus",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "mcpName": "io.github.Muqian-Sun/xiangsu-mcp-plus",
   "type": "module",
-  "description": "Unofficial MCP server for Douyin AR (像塑) on macOS: proxies the official MCP and adds the official asset library, add-object menu, AI combine workflows, AI makeup extraction, AI 3D generation, AR video stickers, delivery (icon, effect checks, filling in and submitting the submit window, phone preview), Douyin music, inspirations, tasks and rank boards, review status, FaceWarpX intensity, project windows, asset scripts (icons with captions, synthesized sound effects, outlined text and panels, preview models, scene layers), 9.8.3 visual-effect generation and custom real-time face training, image editor AI tools and simulated preview audio. For learning and personal creation only; do not use it to copy other creators' works.",
+  "description": "Unofficial macOS MCP for Douyin AR (像塑): official MCP proxy, AI capabilities and generation, live parameters, managed scenes, compilation checks, deterministic playtesting, assets, audio and delivery. Adapted to editor 9.9.1. For learning and personal creation only.",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -27,7 +27,8 @@
   },
   "scripts": {
     "install-plugin": "node scripts/install.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "check:package": "node scripts/check-package.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -46,7 +47,9 @@
   "files": [
     "src/",
     "editor-plugin/",
-    "scripts/install.mjs"
+    "scripts/install.mjs",
+    "CHANGELOG.md",
+    "server.json"
   ],
   "publishConfig": {
     "access": "public"

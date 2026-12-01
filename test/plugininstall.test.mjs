@@ -87,6 +87,27 @@ test('an install whose code is gone is replaced', () => {
   assert.ok(entryCode(pluginRoot).includes(pkgRoot));
 });
 
+test('a reinstalled legacy bridge is removed while retaining same or newer Plus code', () => {
+  for (const incoming of ['1.10.0', '1.9.0']) {
+    const pluginRoot = pluginRootWithOthers();
+    const stateRoot = tmpdir('xs-st-');
+    const current = ensurePlugin({ pluginRoot, pkgRoot: fakePackage('1.10.0'), stateRoot });
+    // The npm 0.9.0 installer uses this old name and cannot see the Plus installation.
+    fs.mkdirSync(path.join(pluginRoot, 'XiangsuMcpExt@0.3.0'));
+    fs.writeFileSync(path.join(pluginRoot, 'plugins.config.json'), JSON.stringify({ plugins: [...listed(pluginRoot), { name: 'XiangsuMcpExt', version: '0.3.0', loadOnStartup: true }] }));
+    const res = ensurePlugin({ pluginRoot, pkgRoot: fakePackage(incoming), stateRoot });
+    assert.equal(res.action, 'installed');
+    assert.equal(res.version, '1.10.0');
+    assert.equal(res.code, current.code);
+    assert.equal(res.requires_window_reopen, true);
+    assert.equal(fs.existsSync(path.join(pluginRoot, 'XiangsuMcpExt@0.3.0')), false);
+    assert.deepEqual(listed(pluginRoot).map((p) => p.name), ['Other', 'XiangsuMcpPlus']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(res.plugin, 'install.json'))).version, '1.10.0');
+    assert.ok(entryCode(pluginRoot).includes(JSON.stringify(path.join(current.code, 'runtime.cjs'))));
+    assert.equal(ensurePlugin({ pluginRoot, pkgRoot: fakePackage(incoming), stateRoot }).action, 'kept');
+  }
+});
+
 test('an install from before the record existed is replaced, removing old plugin versions', () => {
   const pluginRoot = pluginRootWithOthers();
   fs.mkdirSync(path.join(pluginRoot, 'XiangsuMcpPlus@0.2.0'));
