@@ -304,23 +304,29 @@
 
 ## 安装（macOS）
 
-需要 Node.js 24+ 和已安装的像塑。安装即表示你同意下面「协议与声明」里的用途限制：只用于学习和个人制作，不得用来抄袭他人作品。
+需要已安装的像塑。**不需要提前安装 Node.js**：安装脚本会复用已有的 Node.js 24+ 和 npm；没有或版本过低时，自动从 Node.js 官网下载 Node.js 24（Apple Silicon / Intel 对应版本），校验 SHA-256 后安装到 `~/.xiangsu-mcp-plus/node/`。无需 sudo，不修改系统 Node 或 shell 配置。安装即表示你同意下面「协议与声明」里的用途限制：只用于学习和个人制作，不得用来抄袭他人作品。
 
-在 MCP 客户端里注册一个 stdio 服务即可，一行：
+先安装 MCP 及运行环境（已下载源码也可直接运行 `/bin/bash install.sh`）：
 
 ```bash
-claude mcp add -s user xiangsu -- npx -y @muqian/xiangsu-mcp-plus   # Claude Code
-codex mcp add xiangsu -- npx -y @muqian/xiangsu-mcp-plus            # Codex
+curl -fsSL https://raw.githubusercontent.com/Muqian-Sun/xiangsu-mcp-plus/main/install.sh | /bin/bash
 ```
 
-Cursor 等用 JSON 配置的客户端：
+再注册到所用的 MCP 客户端，选一条运行：
+
+```bash
+claude mcp add -s user xiangsu -- "$HOME/.xiangsu-mcp-plus/bin/xiangsu-mcp-plus"   # Claude Code
+codex mcp add xiangsu -- "$HOME/.xiangsu-mcp-plus/bin/xiangsu-mcp-plus"            # Codex
+```
+
+安装器会打印实际启动路径。启动器固定使用安装时选定的 Node，因此从桌面客户端启动也无需加载终端的 PATH。Cursor 等用 JSON 配置的客户端（将 `/Users/你的用户名` 换成自己的用户目录，或直接复制安装器打印的路径）：
 
 ```json
 {
   "mcpServers": {
     "xiangsu": {
-      "command": "npx",
-      "args": ["-y", "@muqian/xiangsu-mcp-plus"]
+      "command": "/Users/你的用户名/.xiangsu-mcp-plus/bin/xiangsu-mcp-plus",
+      "args": []
     }
   }
 }
@@ -330,17 +336,19 @@ Cursor 等用 JSON 配置的客户端：
 
 插件只在安装后**新打开的工程窗口**里加载；第一次装好后，已开着的窗口要保存后重开。
 
-Codex 默认单次工具调用 60 秒、服务启动 10 秒超时，而打开工程、提交准备、AI 妆容、AI 3D 和 AR 视频生成要等几十秒到几分钟（`ar_video_submit` 最长 20 分钟），第一次 `npx` 启动还要先下载依赖，要在 `~/.codex/config.toml` 里调大：
+打开工程、提交准备、AI 妆容、AI 3D 和 AR 视频生成要等几十秒到几分钟（`ar_video_submit` 最长 20 分钟），在 `~/.codex/config.toml` 里配置足够的超时，并填写安装器打印的启动路径：
 
 ```toml
 [mcp_servers.xiangsu]
-command = "npx"
-args = ["-y", "@muqian/xiangsu-mcp-plus"]
+command = "/Users/你的用户名/.xiangsu-mcp-plus/bin/xiangsu-mcp-plus"
+args = []
 startup_timeout_sec = 60
 tool_timeout_sec = 1500
 ```
 
 它已经包含官方工具，不必再单独配置官方的 `xiangsu-mcp-manager`。如果你还在用像塑自带的 `xiangsu-effect-editor` skill，它要求客户端里存在名为 `xiangsu-mcp-manager` 的服务；这种情况下保留官方配置即可，两者可以并存。
+
+已有 Node.js 24+ 和 npm 的用户也可以继续用 `npx -y @muqian/xiangsu-mcp-plus` 作为 stdio 服务命令；`npx` 本身依赖 Node，无法在缺少 Node 的机器上自动安装运行环境。
 
 从源码运行（开发用）：
 
@@ -355,7 +363,7 @@ claude mcp add -s user xiangsu -- "$(which node)" "$PWD/src/server.mjs"
 
 ### 更新后怎么生效
 
-版本变化见 [更新记录](CHANGELOG.md)。升级到 0.10.0 时，先停止旧版 MCP 服务，再启动新版；需要固定版本时，把 `npx` 的包参数改为 `@muqian/xiangsu-mcp-plus@0.10.0`。服务启动后自动检查并升级插件，再保存并重开需要加载新插件的工程窗口。插件清单仍为 `0.3.0`，实际升级比较的是 `install.json` 中的 npm 包版本。0.9.0 仍使用旧名 `XiangsuMcpExt`，不要同时启动；新版会清理旧名插件，保留旧状态目录。
+版本变化见 [更新记录](CHANGELOG.md)。使用安装脚本的用户，停止 MCP 服务后重新运行同一条安装命令即可升级，再启动服务；需要固定版本时，下载 `install.sh` 后运行 `/bin/bash install.sh @muqian/xiangsu-mcp-plus@0.10.1`。使用 `npx` 的用户可将包参数固定为 `@muqian/xiangsu-mcp-plus@0.10.1`。服务启动后自动检查并升级插件，再保存并重开需要加载新插件的工程窗口。插件清单仍为 `0.3.0`，实际升级比较的是 `install.json` 中的 npm 包版本。0.9.0 仍使用旧名 `XiangsuMcpExt`，不要同时启动；新版会清理旧名插件，保留旧状态目录。
 
 0.9.0 之后工具目录已调整：AI 工具按功能族合并，旧账号取数和 `ops_*` 工具下架，客户端应刷新工具列表并通过 `tool_search` / `tool_describe` 重新发现。
 
@@ -365,6 +373,7 @@ claude mcp add -s user xiangsu -- "$(which node)" "$PWD/src/server.mjs"
 
 ## 开发
 
+- `node --test test/bootstrap.test.mjs`：在隔离目录模拟没有 Node、旧版 Node、可复用 Node、重复安装、两种 Mac 架构和下载失败，执行真实安装脚本及生成的启动器；不联网，不改本机运行环境。
 - `npm run check:package`：打出真实 npm 包，在隔离目录全新安装并验证 MCP 握手、工具目录与离线 PNG 渲染；从 npm 0.9.0 升级插件，验证防降级、强制重装及 npx 缓存删除后的加载。需要联网下载 npm 依赖，不会改本机像塑插件或 MCP 配置。加 `-- /absolute/artifacts-dir` 可保留产物与报告，用于实机验收。
 - `npm test`：用模拟的编辑器模块测插件逻辑；画图的测试用 `test/fixtures/` 里裁出的思源黑体子集（SIL OFL，协议在同目录），CI 机器上没有中文字体也能跑；用 jsdom 按线上结构搭的提交页测填写和送审流程；用内存传输测 MCP 工具、官方转发、工程窗口编排。
 - `node scripts/mcp-call.mjs <tool> '<json>' [...]`：新起一个服务按顺序调工具，图片写到 `<临时目录>/xs-mcp-call/` 下每次运行一个子目录（一小时后清理）。`scripts/official-call.mjs` 直调官方 MCP，图片同样放在 `xs-official-call/` 下。
@@ -408,6 +417,6 @@ claude mcp add -s user xiangsu -- "$(which node)" "$PWD/src/server.mjs"
 
 ## English
 
-Unofficial MCP extension for Douyin AR (像塑) on macOS. One stdio MCP server proxies every tool of the editor's official MCP (with automatic reconnects) and adds what the official server cannot do: browse/search/preview/apply official library assets, browse/search/download or open the homepage works (official projects and published effects) as full projects an agent can read and learn from (rank-board effects are looked up there by effect id, though effects whose authors did not share them on the homepage have no downloadable project; every download is registered and deleted by works_cleanup or after 24 hours), add any item of the editor's "add object" menu (toolbar makeup / reshape / AI face effects), create AI combine workflows (the photo is sent to the cloud and generated from the workflow) and apply them to the scene the way the AI effect window does, leaving node editing and preview generation to the official workflow tools, extract makeup from a reference portrait with the asset library's AI makeup panel (five face-part textures with recommended strengths, a preview on the editor's sample face) and import it as makeup layers the way the panel does, also writing the AI pupil texture the 9.8.1 panel fails to apply, run the asset library's AI 3D generation (image → static mesh, a video's human motion → an animated FBX with the standard humanoid skeleton, an orbit video → a 3D Gaussian splat) and import the results the way its panel does, run its AR video generation (a subject image or video → a matted video of the subject doing a described motion, placed as an AR plane sticker) through the panel's own task manager, list a project's makeup layers with the face part, colour and strength of each (from the layer's region and its texture's pixels when the name says nothing), set FaceWarpX brush intensity, prepare delivery (setting and uploading the icon, local and cloud effect checks, filling in the submit window — name, trigger hint, camera, inspiration, task — up to its final step, then, once confirmed, ticking the creator agreement and pressing 提交审核 to send it to review, phone preview QR codes, binding received creator tasks or inspirations), read the signed-in account's inspirations and tasks (collect inspirations, receive tasks) and the mobile app's rank boards, list the account's submitted effects with their review status and, for rejected ones, the reviewer's reason and full review timeline, use Douyin music, open/create/close project windows, and remove objects together with resources only they used. It also replaces the one-off scripts effect projects kept writing, without an editor window: icons cropped from preview frames with a caption and a list-size comparison sheet, synthesized sound effects (ported from those scripts) as MP3 through the editor's ffmpeg, outlined / gradient text and rounded panels as PNG (rendered with Skia, the editor's built-in fonts by default), your own preview models added to the editor's preview list, and render layers / camera layer masks set in a saved scene. For editor 9.8.3 it drives the asset library's new visual-effect generation and custom real-time face (UGan) training panels, the image editor's AI tools (upscale, remove, repaint, matting), and preview input the official server rejects: simulated microphone volume, pitch and keyword hits through the editor's built-in agent playthrough session, seeking, touch moves and hand-gesture videos. It works through a small editor plugin that exposes a token-protected RPC on 127.0.0.1 inside each project window. Relies on editor internals (currently verified on 9.9.1); `ext_status` reports missing internals and checks menu, makeup, asset and template operations independently. Register it as a stdio MCP server in one line, e.g. `claude mcp add -s user xiangsu -- npx -y @muqian/xiangsu-mcp-plus` or `codex mcp add xiangsu -- npx -y @muqian/xiangsu-mcp-plus` (for Codex also raise `tool_timeout_sec`, since some tools wait minutes). At startup the server installs the editor plugin when it is missing, older, or its code is gone (copying the plugin code out of the npx cache first) and leaves an equal or newer one alone; `ext_status` reports the outcome. Project windows already open load the plugin after they are reopened.
+Unofficial MCP extension for Douyin AR (像塑) on macOS. One stdio MCP server proxies every tool of the editor's official MCP (with automatic reconnects) and adds what the official server cannot do: browse/search/preview/apply official library assets, browse/search/download or open the homepage works (official projects and published effects) as full projects an agent can read and learn from (rank-board effects are looked up there by effect id, though effects whose authors did not share them on the homepage have no downloadable project; every download is registered and deleted by works_cleanup or after 24 hours), add any item of the editor's "add object" menu (toolbar makeup / reshape / AI face effects), create AI combine workflows (the photo is sent to the cloud and generated from the workflow) and apply them to the scene the way the AI effect window does, leaving node editing and preview generation to the official workflow tools, extract makeup from a reference portrait with the asset library's AI makeup panel (five face-part textures with recommended strengths, a preview on the editor's sample face) and import it as makeup layers the way the panel does, also writing the AI pupil texture the 9.8.1 panel fails to apply, run the asset library's AI 3D generation (image → static mesh, a video's human motion → an animated FBX with the standard humanoid skeleton, an orbit video → a 3D Gaussian splat) and import the results the way its panel does, run its AR video generation (a subject image or video → a matted video of the subject doing a described motion, placed as an AR plane sticker) through the panel's own task manager, list a project's makeup layers with the face part, colour and strength of each (from the layer's region and its texture's pixels when the name says nothing), set FaceWarpX brush intensity, prepare delivery (setting and uploading the icon, local and cloud effect checks, filling in the submit window — name, trigger hint, camera, inspiration, task — up to its final step, then, once confirmed, ticking the creator agreement and pressing 提交审核 to send it to review, phone preview QR codes, binding received creator tasks or inspirations), read the signed-in account's inspirations and tasks (collect inspirations, receive tasks) and the mobile app's rank boards, list the account's submitted effects with their review status and, for rejected ones, the reviewer's reason and full review timeline, use Douyin music, open/create/close project windows, and remove objects together with resources only they used. It also replaces the one-off scripts effect projects kept writing, without an editor window: icons cropped from preview frames with a caption and a list-size comparison sheet, synthesized sound effects (ported from those scripts) as MP3 through the editor's ffmpeg, outlined / gradient text and rounded panels as PNG (rendered with Skia, the editor's built-in fonts by default), your own preview models added to the editor's preview list, and render layers / camera layer masks set in a saved scene. For editor 9.8.3 it drives the asset library's new visual-effect generation and custom real-time face (UGan) training panels, the image editor's AI tools (upscale, remove, repaint, matting), and preview input the official server rejects: simulated microphone volume, pitch and keyword hits through the editor's built-in agent playthrough session, seeking, touch moves and hand-gesture videos. It works through a small editor plugin that exposes a token-protected RPC on 127.0.0.1 inside each project window. Relies on editor internals (currently verified on 9.9.1); `ext_status` reports missing internals and checks menu, makeup, asset and template operations independently. Install with `curl -fsSL https://raw.githubusercontent.com/Muqian-Sun/xiangsu-mcp-plus/main/install.sh | /bin/bash`, then register the printed launcher path as a stdio MCP server. The installer reuses Node.js 24+ with npm, or downloads and verifies the official Node.js 24 macOS runtime into its own directory when needed. No separate Node installation or sudo is required. The launcher uses an absolute Node path so desktop clients do not depend on your terminal PATH. For Codex also raise `tool_timeout_sec`, since some tools wait minutes. At startup the server installs the editor plugin when it is missing, older, or its code is gone (copying the plugin code out of the npx cache first) and leaves an equal or newer one alone; `ext_status` reports the outcome. Project windows already open load the plugin after they are reopened.
 
 **For learning and personal creation only. Do not use it to copy other creators' works**: works you view, download or apply through this tool (homepage projects, ranked effects, assets other creators shared) must not be republished, submitted, used commercially or passed off as your own, as is or modified. Licensed under [MIT](LICENSE), which covers this project's own code only. Not affiliated with or endorsed by ByteDance / Douyin; all product names and trademarks belong to their owners. The repository contains no editor code or assets. Official assets and homepage works accessed through this tool belong to 像塑 or their creators and are subject to the platform's terms; use downloaded works for learning only, delete them with works_cleanup when done, and do not redistribute them.
