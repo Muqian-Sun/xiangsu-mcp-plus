@@ -55,7 +55,7 @@ if (mode === 'uname') {
 `);
   const tool = (mode) => `#!/bin/bash\nexec ${quote(process.execPath)} ${quote(helper)} ${mode} "$@"\n`;
   for (const name of ['uname', 'curl']) executable(path.join(bin, name), tool(name));
-  for (const name of ['mkdir', 'dirname', 'mktemp', 'awk', 'shasum', 'tar', 'rm', 'mv', 'chmod']) {
+  for (const name of ['mkdir', 'dirname', 'mktemp', 'awk', 'shasum', 'tar', 'gzip', 'rm', 'mv', 'chmod']) {
     const actual = execFileSync('/bin/bash', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim();
     fs.symlinkSync(actual, path.join(bin, name));
   }
