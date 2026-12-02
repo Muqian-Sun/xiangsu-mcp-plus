@@ -52,8 +52,8 @@ try {
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', work], root));
   const files = packed.files.map((f) => f.path);
   assert.equal(packed.version, pkg.version);
-  for (const file of ['src/server.mjs', 'scripts/install.mjs', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
-  for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'scripts/install.mjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
+  for (const file of ['src/server.mjs', 'install.sh', 'scripts/install.mjs', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
+  for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'install.sh', 'scripts/install.mjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
   report.tarball = path.join(work, packed.filename);
   report.file_count = files.length;
   checked('npm tarball contains runtime and release metadata, without local config or test files');
