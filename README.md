@@ -78,7 +78,7 @@ macOS 已有 Node.js 24+ 也可用 `npx -y @muqian/xiangsu-mcp-plus` 启动。Wi
 
 - 旧 `ai3d` 扩展已移除，改用官方 `dyeh_ai_assets_tools` 的 `model_3d` / `skeletal_animation`。实时能力和动作预设通过 `editor_capabilities` 查询；文字动作依账号开关开放。
 - `project_plan` 替代 `save_plan` / `update_handoff_context`；新增 `agame_production` 游戏制作与包交接。
-- 官方录屏使用同批配对的 `start_record_video` / `stop_record_video`；扩展 `preview_record` 保留跨调用录制。
+- macOS 官方录屏使用同批配对的 `start_record_video` / `stop_record_video`；Windows 10.0.0 实测官方目录未暴露这两个工具，使用扩展 `preview_record` 跨调用录制。
 
 从 0.9.0 升级时，停止旧服务并刷新客户端工具列表；不要同时运行旧版 `XiangsuMcpExt`。
 

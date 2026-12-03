@@ -2,11 +2,13 @@
 
 本分支已同步 Mac 的像塑 10.0.0 能力契约，保留 Windows 原生路径、进程、窗口、媒体和安装适配。**Windows 适配尚未发布；npm 现有 macOS 包不能代替本分支验收。**
 
-当前 10.0.0 同步移除了旧 `ai3d` 扩展，3D 改走官方 `dyeh_ai_assets_tools` 的 `model_3d` / `skeletal_animation`，并加入 `project_plan`、`agame_production` 与新版录屏协议。下方 2026-12-02 至 12-03 的真机结果来自像塑 9.9.1，作为 Windows 平台层历史证据保留；同步后的 10.0.0 业务流程必须重新在本机验收，不能沿用旧结论。
+当前 10.0.0 同步移除了旧 `ai3d` 扩展，3D 改走官方 `dyeh_ai_assets_tools` 的 `model_3d` / `skeletal_animation`，并加入 `project_plan`、`agame_production`。下方 2026-12-02 至 12-03 的原业务流程结果来自像塑 9.9.1，作为历史证据保留；不能沿用到 10.0.0 未重跑的写入、生成和交付流程。
 
-同步后的 Mac 全量回归为 **694 项：693 通过、0 失败、1 项按平台跳过**；两组故障注入分别证明 3D 能力路由和旧 `ai3d` RPC 回归会使测试变红。Windows 运行同一目录时，15 项 macOS 安装器测试和 1 项 macOS `sips` 测试按平台跳过；其余测试必须通过。Windows 10.0.0 原生业务流程仍待编辑器升级后重跑。
+同步后的 Mac 全量回归为 **694 项：693 通过、0 失败、1 项按平台跳过**；两组故障注入分别证明 3D 能力路由和旧 `ai3d` RPC 回归会使测试变红。Windows 运行同一目录时，15 项 macOS 安装器测试和 1 项 macOS `sips` 测试按平台跳过；其余测试必须通过。
 
-同日通过新建的受限反向 SSH 通道在无影复验：Windows 原生 Node.js 24.21.0 全量 **694/678/0/16**，隔离包验收 **7 项**、原生预检 **10 项**通过；源码 ZIP 的两端 SHA-256 一致。预检同时确认该机安装的像塑仍是 **9.9.1**，因此这些结果只闭合跨平台代码与打包层，不作为 10.0.0 编辑器内部接口或业务流程通过证据。
+同日通过新建的受限反向 SSH 通道在无影复验：Windows 原生 Node.js 24.21.0 全量 **694/678/0/16**，隔离包验收 **7 项**、原生预检 **10 项**通过；源码 ZIP 的两端 SHA-256 一致。随后从像塑官网提取 Windows 10.0.0 官方直链，CLI 下载 1,149,799,672 字节安装包并验证 Authenticode 有效，保存并正常关闭原测试工程后完成 9.9.1 → 10.0.0 升级。
+
+10.0.0 重启后 `ext_status` 实测官方 MCP 连接成功（44 个工具）、插件 0.10.1 保留、窗口无未保存改动，`self_check.ok=true`、`missing=[]`，全部功能族和细分操作为 true。实时 `model_3d` 与 `skeletal_animation` 能力查询通过：建模支持 image/video，视频需主体确认；骨骼动作支持 preset/video，当前账号 `text_enabled=false`。官方目录包含 `project_plan`、`agame_production`，不包含 Mac 说明中的 `start_record_video` / `stop_record_video`；Windows 使用扩展 `preview_record`，不得假定官方录屏工具存在。
 
 2026-12-02 至 12-03 在无影 Windows Server 2025 Datacenter x64、8 CPU、16 GB、无独立 GPU 上，实测官方像塑 9.9.1 和 Windows 原生 Node.js 24.21.0。以下旧版记录不代表 10.0.0 业务流程通过；复杂效果帧率、手机扫码播放未测。
 
