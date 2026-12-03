@@ -51,12 +51,12 @@ import { playthroughStep, validatePlaythrough, buildPlaythroughReport } from './
 const { inspectProject } = createRequire(import.meta.url)('../editor-plugin/features/project_scene.cjs');
 const { DEFAULT_TIMEOUT_MS: COMPILE_TIMEOUT_MS } = createRequire(import.meta.url)('../editor-plugin/features/compilation.cjs');
 
-const { INNOVATION_KINDS, MAX_MENU_PREVIEW, RANK_TYPES, RANK_FILTERS, EFFECT_SEARCH_KINDS, SEARCH_MAX, SCRIPT_TAGS, SCRIPT_MAX, AI3D_FACE_NUM, AI3D_IMAGE_LIMIT, AI3D_VIDEO_LIMIT, AI3D_MAX_RUNNING, AI3D_PRESET_MODELS, AI3D_HISTORY_PAGE, AR_VIDEO_MODES, AR_VIDEO_HISTORY_PAGE, AI_MAKEUP_IMAGE_LIMIT, AI_MAKEUP_HISTORY_PAGE, CUSTOM_GAN_SELECT_COUNT, IMAGE_MATTING_PARTS, AUDIO_SOURCE_MODES, AUDIO_SOURCE_ASSET_KINDS } = createRequire(
+const { INNOVATION_KINDS, MAX_MENU_PREVIEW, RANK_TYPES, RANK_FILTERS, EFFECT_SEARCH_KINDS, SEARCH_MAX, SCRIPT_TAGS, SCRIPT_MAX, AR_VIDEO_MODES, AR_VIDEO_HISTORY_PAGE, AI_MAKEUP_IMAGE_LIMIT, AI_MAKEUP_HISTORY_PAGE, CUSTOM_GAN_SELECT_COUNT, IMAGE_MATTING_PARTS, AUDIO_SOURCE_MODES, AUDIO_SOURCE_ASSET_KINDS } = createRequire(
   import.meta.url,
 )('../editor-plugin/library.cjs');
 const rankFilter = (key) => z.array(z.enum(Object.keys(RANK_FILTERS[key].options))).optional();
 const LIBRARY_PANELS_TEXT =
-  'general: regular panels (3d_distortion=脸部变形, distortion=美型, gaoguai_gan/makeup_gan=AI 实时变脸, 3d_makeup=美妆, 3d_filter=滤镜, sticker=跟脸贴纸); square: aigc_material=素材广场 (ready-made creator shares, no quota); collection: collection=收藏. Cloud AI generation panels use ai_makeup, ai3d, ar_video, ai_vfx, custom_gan.';
+  'general: regular panels (3d_distortion=脸部变形, distortion=美型, gaoguai_gan/makeup_gan=AI 实时变脸, 3d_makeup=美妆, 3d_filter=滤镜, sticker=跟脸贴纸); square: aigc_material=素材广场 (ready-made creator shares, no quota); collection: collection=收藏. Cloud AI generation panels use ai_makeup, ar_video, ai_vfx, custom_gan; 3D models and skeletal animation use official dyeh_ai_assets_tools.';
 const RANK_TYPE_TEXT = Object.entries(RANK_TYPES).map(([k, name]) => `${k} ${name}`).join('、');
 const SCRIPT_TAG_TEXT = Object.entries(SCRIPT_TAGS).map(([k, name]) => `${k} ${name}`).join('、');
 
@@ -144,14 +144,6 @@ const OFFICIAL_SHOT_SIDE = 569;
 const QR_TTL_SEC = 604800;
 // Picked: the expiry timer fires this long after the code expires, so the clock has surely passed it.
 const QR_PRUNE_SLACK_MS = 1000;
-// Picked, not measured: the subject step usually takes about 20 s (the editor's own estimate); six times that.
-const AI3D_SEGMENT_WAIT_S = 120;
-// Picked, not measured: long enough for one wait to cover a typical generation, short of the client's patience.
-const AI3D_MAX_WAIT_S = 600;
-// Derived: uploads (60 s each in the editor's upload API) plus the submit call, with room to spare.
-const AI3D_SUBMIT_TIMEOUT_MS = 300000;
-// Picked, not measured: the result download (30 s in the editor) plus the import.
-const AI3D_IMPORT_TIMEOUT_MS = 180000;
 // Derived: the editor's video audit (900 s at most) plus the plugin's 240 s wait for the cloud to accept
 // the task, with a minute to spare.
 const AR_VIDEO_SUBMIT_TIMEOUT_MS = 1200000;
@@ -407,10 +399,6 @@ export function createServer(deps = {}) {
   const seenTasks = new Seen('UNKNOWN_TASK', 'tasks_list', 'task_id');
   const seenGrowth = new Seen('UNKNOWN_GROWTH_TASK', 'growth_tasks_list', 'task_id');
   const seenMusic = new Seen('UNKNOWN_MUSIC', 'music_list or music_search', 'music_id');
-  // 实时热点 entries carry t and v that their detail and video requests must send back.
-  // Subjects found by ai3d_gs_segment, kept here so ai3d_gs_submit only needs the segment task id.
-  const segments = new Map();
-
   // Background windows draw at 6 fps; the plugin holds full rate until released, or by itself until
   // hold_ms runs out if the release never arrives.
   const holdFullRate = (projectPath, hold_ms) => d.callPlugin('preview_full_rate', { hold_ms }, { projectPath, timeoutMs: 15000 });
@@ -2356,28 +2344,29 @@ export function createServer(deps = {}) {
     },
     {
       name: 'editor_capabilities',
-      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 素材 生图 图生视频 风格 算法 editor capabilities atlas functions material image video',
+      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 素材 生图 图生视频 风格 算法 建模 骨骼 动作 editor capabilities atlas functions material image video model_3d skeletal_animation',
       annotations: { readOnlyHint: true, openWorldHint: false },
-      description: 'Offline capability map of menus, library panels and AI pipelines. query/category searches play intent; from_functions maps platform labels. ai_profile=material_image|material_video queries the signed-in editor\'s live algorithm catalog; algorithm_id reads its current parameters, defaults and input/output limits. Catalog results are not cached. Generation uses official dyeh_ai_assets_tools.',
+      description: 'Offline capability map of menus, library panels and AI pipelines. query/category searches play intent; from_functions maps platform labels. ai_profile=material_image|material_video reads live algorithms; model_3d|skeletal_animation reads live profile capabilities, including whether text motion is enabled. ai_query=algorithm_list lists skeletal animation presets; algorithm_id reads exact details. Live results are not cached. Generation uses official dyeh_ai_assets_tools.',
       shape: {
         ...target,
         query: z.string().trim().min(1).optional().describe('Keyword or play intent (CN/EN), e.g. 「整蛊」「宠物」「头部分割」「下雪」「涂鸦」.'),
         category: z.string().trim().min(1).optional().describe('Filter by menu group (Face, Body, 2DMenu, 3D, AIEffectMenu, Social, PetEffect, MusicEffect).'),
         from_functions: z.array(z.string().min(1)).min(1).max(30).optional().describe('Platform capability labels from effect_detail.functions / pick_samples to map to editor menu_ids.'),
         refresh: z.boolean().optional().describe('Force refresh from an open editor window into the versioned local cache.'),
-        ai_profile: z.enum(['material_image', 'material_video']).optional().describe('Read live material image/video algorithms; requires an open signed-in editor. Separate from query/category/from_functions/refresh.'),
+        ai_profile: z.enum(['material_image', 'material_video', 'model_3d', 'skeletal_animation']).optional().describe('Live AI capabilities from a signed-in editor. Material profiles default to algorithm_list; 3D profiles default to profiles. Separate from menu queries.'),
+        ai_query: z.enum(['profiles', 'algorithm_list', 'algorithm_detail']).optional().describe('With ai_profile: profiles reads 3D availability; algorithm_list/detail queries material styles or skeletal animation presets. model_3d has no algorithm catalog.'),
         algorithm_id: z.string().min(1).optional().describe('With ai_profile: read this exact algorithm\'s current fields, defaults, constraints and capability_revision.'),
         page_token: z.string().min(1).optional().describe('Live algorithm list only: pass the exact next_page_token from the previous result.'),
         limit: z.number().int().min(1).max(100).optional().describe('Max menu matches or live algorithm page size (1–100), default 25; not used for algorithm details.'),
       },
-      run: async ({ project_path, instance_id, query, category, from_functions, refresh = false, limit, ai_profile, algorithm_id, page_token }) => {
+      run: async ({ project_path, instance_id, query, category, from_functions, refresh = false, limit, ai_profile, ai_query, algorithm_id, page_token }) => {
         if (ai_profile) {
           if (query || category || from_functions || refresh) throw Error('INVALID_ARGUMENTS: ai_profile cannot be combined with menu query/category/from_functions/refresh');
           if (algorithm_id && (page_token !== undefined || limit !== undefined)) throw Error('INVALID_ARGUMENTS: algorithm details do not accept page_token or limit');
           if (project_path !== undefined && instance_id !== undefined) await projects.resolveProjectPath({ project_path, instance_id });
-          return text(await readAiCapabilities({ official: d.official, instance_id: await officialInstance({ project_path, instance_id }), profile_id: ai_profile, algorithm_id, page_token, limit }));
+          return text(await readAiCapabilities({ official: d.official, instance_id: await officialInstance({ project_path, instance_id }), profile_id: ai_profile, query_mode: ai_query, algorithm_id, page_token, limit }));
         }
-        if (algorithm_id !== undefined || page_token !== undefined) throw Error('INVALID_ARGUMENTS: algorithm_id and page_token require ai_profile');
+        if (ai_query !== undefined || algorithm_id !== undefined || page_token !== undefined) throw Error('INVALID_ARGUMENTS: ai_query, algorithm_id and page_token require ai_profile');
         const snap = d.atlas.loadSnapshot();
         const shouldRefresh = refresh || (snap.source === 'baseline' && d.listInstances().length > 0);
         if (shouldRefresh) {
@@ -2503,67 +2492,6 @@ export function createServer(deps = {}) {
         if (!task_id) throw Error('INVALID_ARGUMENTS(ai_makeup): task_id is required for action=import');
         const projectPath = await projects.resolveProjectPath({ project_path, instance_id });
         return text(nameBlends(await d.callPlugin('ai_makeup_import', { task_id, ...(parts ? { parts } : {}) }, { projectPath, timeoutMs: AI_MAKEUP_IMPORT_TIMEOUT_MS })));
-      },
-    },
-    {
-      name: 'ai3d',
-      refs: true,
-      keywords: 'AI 3D 图生 动画 高精度 重建 高斯 模型 导入 取消 ai3d submit tasks import cancel',
-      description: `Library 「AI 3D」 pipeline: submit_image (image→static GLB, ≤${AI3D_IMAGE_LIMIT.maxMB} MB), submit_animation (video→humanoid FBX, model=${Object.keys(AI3D_PRESET_MODELS).join('/')} or .fbx), gs_segment+gs_submit (360° video→3DGS .ply), tasks (list by kind or wait on task_id), import (place into scene), cancel.`,
-      shape: {
-        ...target,
-        action: z.enum(['submit_image', 'submit_animation', 'gs_segment', 'gs_submit', 'tasks', 'import', 'cancel']).describe('Operation.'),
-        image_path: z.string().min(1).optional().describe('submit_image: absolute path of the reference image.'),
-        precision: z.enum(Object.keys(AI3D_FACE_NUM)).optional().describe(`submit_image: ${Object.entries(AI3D_FACE_NUM).map(([k, v]) => `${k}=${v}`).join(', ')}; default medium.`),
-        video_path: z.string().min(1).optional().describe('submit_animation / gs_segment: absolute path of the reference video.'),
-        model: z.string().min(1).optional().describe(`submit_animation: ${Object.keys(AI3D_PRESET_MODELS).join('/')} or local .fbx path; default whole.`),
-        seg_task_id: z.string().min(1).optional().describe('gs_submit: seg_task_id returned by gs_segment.'),
-        kind: z.enum(['image', 'animation', 'gs']).optional().describe('tasks (required when listing history) / import (required): image, animation, or gs.'),
-        task_id: z.string().min(1).optional().describe('tasks (optional single) / import / cancel (required): task_id.'),
-        wait_s: z.number().int().min(0).max(AI3D_MAX_WAIT_S).optional().describe(`gs_segment (min 10, default ${AI3D_SEGMENT_WAIT_S}) / tasks with task_id (default 0): max wait seconds.`),
-        cursor: z.number().int().min(0).optional().describe('tasks: page cursor (next_cursor).'),
-        count: z.number().int().min(1).max(AI3D_HISTORY_PAGE).optional().describe(`tasks: items per page, default ${AI3D_HISTORY_PAGE}.`),
-      },
-      run: async (a) => {
-        const { action, project_path, instance_id, image_path, precision, video_path, model, seg_task_id, kind, task_id, wait_s, cursor, count } = a;
-        if (action === 'submit_image') {
-          if (!image_path) throw Error('INVALID_ARGUMENTS(ai3d): image_path is required for action=submit_image');
-          return text(await d.callPlugin('ai3d_image_submit', { image_path, ...(precision ? { precision } : {}) }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS }));
-        }
-        if (action === 'submit_animation') {
-          if (!video_path) throw Error('INVALID_ARGUMENTS(ai3d): video_path is required for action=submit_animation');
-          return text(await d.callPlugin('ai3d_animation_submit', { video_path, ...(model ? { model } : {}) }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS }));
-        }
-        if (action === 'gs_segment') {
-          if (!video_path) throw Error('INVALID_ARGUMENTS(ai3d): video_path is required for action=gs_segment');
-          const ws = wait_s ?? AI3D_SEGMENT_WAIT_S;
-          if (ws < 10) throw Error('INVALID_ARGUMENTS(ai3d): wait_s must be >= 10 for action=gs_segment');
-          const got = await d.callPlugin('ai3d_gs_segment', { video_path, wait_s: ws }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS + ws * 1000 });
-          segments.set(got.seg_task_id, { subject_uri: got.subject_uri, req_json: got.req_json });
-          return text({ seg_task_id: got.seg_task_id, subject_image_url: got.subject_image_url });
-        }
-        if (action === 'gs_submit') {
-          if (!seg_task_id) throw Error('INVALID_ARGUMENTS(ai3d): seg_task_id is required for action=gs_submit');
-          const seg = segments.get(seg_task_id);
-          if (!seg) throw Error(`UNKNOWN_SEGMENT: ${seg_task_id}; call ai3d(action="gs_segment") first`);
-          return text(await d.callPlugin('ai3d_gs_submit', seg, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS }));
-        }
-        if (action === 'tasks') {
-          const win = await homeWindow({ project_path, instance_id });
-          if (task_id !== undefined) {
-            const ws = wait_s ?? 0;
-            return text({ ...(kind ? { kind } : {}), ...(await d.callPlugin('ai3d_task', { task_id, wait_s: ws }, { ...win, timeoutMs: ws * 1000 + 30000 })) });
-          }
-          if (wait_s !== undefined) throw Error('INVALID_ARGUMENTS: wait_s only applies together with task_id');
-          if (kind === undefined) throw Error('INVALID_ARGUMENTS: kind is required to list the history (image, animation or gs)');
-          return text(await d.callPlugin('ai3d_tasks', { kind, cursor, count }, win));
-        }
-        if (action === 'import') {
-          if (!task_id || !kind) throw Error('INVALID_ARGUMENTS(ai3d): task_id and kind are required for action=import');
-          return plugin('ai3d_import', AI3D_IMPORT_TIMEOUT_MS)({ project_path, instance_id, task_id, kind });
-        }
-        if (!task_id) throw Error('INVALID_ARGUMENTS(ai3d): task_id is required for action=cancel');
-        return text(await d.callPlugin('ai3d_cancel', { task_id }, await homeWindow({ project_path, instance_id })));
       },
     },
     {

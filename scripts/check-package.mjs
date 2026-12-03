@@ -52,8 +52,8 @@ try {
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', work], root));
   const files = packed.files.map((f) => f.path);
   assert.equal(packed.version, pkg.version);
-  for (const file of ['src/server.mjs', 'install.sh', 'scripts/install.mjs', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'src/platform/windows.mjs', 'src/platform/windows.ps1', 'src/platform/macos.mjs', 'editor-plugin/platform.cjs', 'editor-plugin/features/archive.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
-  for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'install.sh', 'scripts/install.mjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
+  for (const file of ['src/server.mjs', 'scripts/install.mjs', 'install.sh', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'src/platform/windows.mjs', 'src/platform/windows.ps1', 'src/platform/macos.mjs', 'editor-plugin/platform.cjs', 'editor-plugin/features/archive.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
+  for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'scripts/install.mjs', 'install.sh', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
   report.tarball = path.join(work, packed.filename);
   report.file_count = files.length;
   checked('npm tarball contains runtime and release metadata, without local config or test files');
@@ -85,9 +85,9 @@ try {
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name);
       if (mode === 'flat') {
-        const baseline = read(path.join(root, 'test/fixtures/mac-0.10.0-contract.json'));
+        const baseline = read(path.join(root, 'test/fixtures/mac-10.0.0-contract.json'));
         const actual = tools.map(({ name, inputSchema, outputSchema, annotations }) => ({ name, inputSchema, ...(outputSchema ? { outputSchema } : {}), ...(annotations ? { annotations } : {}) })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
-        assert.deepEqual(actual, baseline.tools, 'Packed tools must preserve all Mac 0.10.0 contracts');
+        assert.deepEqual(actual, baseline.tools, 'Packed tools must preserve the Mac editor-10.0.0 contracts');
       }
       for (const name of ['editor_capabilities', 'graph_params', 'project_rename', 'managed_scene', 'compile_check', 'playthrough_test']) {
         if (mode === 'flat') assert.ok(names.includes(name), `Missing ${name}`);

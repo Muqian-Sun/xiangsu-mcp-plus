@@ -14,7 +14,6 @@ import { MediaRefs, Spill } from '../src/outputs.mjs';
 
 const OWN = [
   'account_status',
-  'ai3d',
   'ai_combine_apply',
   'ai_combine_new',
   'ai_makeup',
@@ -660,56 +659,6 @@ test('ai_makeup tool routes account calls to any window, imports to the project,
   const badPart = await call('ai_makeup', { action: 'import', task_id: 't1', parts: ['brow'] });
   assert.match(badPart.content[0].text, /INVALID_ARGUMENTS\(ai_makeup\): parts\.0/);
   assert.equal(seen.length, 5);
-});
-
-test('ai3d tool routes account calls to any window and keeps the found subject for gs_submit', async () => {
-  const seen = [];
-  const { client } = await connect({
-    official: fakeOfficial(),
-    listInstances: () => [{ pid: 30 }, { pid: 20 }],
-    callPlugin: async (method, params, opts) => {
-      seen.push({ method, params, opts });
-      if (method === 'ai3d_gs_segment') return { seg_task_id: 's1', subject_image_url: 'https://cdn/subject.png', subject_uri: 'tos-subject', req_json: { req_type: 1, vid: 'v1' } };
-      return { ok: method };
-    },
-  });
-  const call = async (name, args) => client.callTool({ name, arguments: args });
-  await call('ai3d', { action: 'submit_image', image_path: '/a/dog.png' });
-  assert.deepEqual(seen[0], { method: 'ai3d_image_submit', params: { image_path: '/a/dog.png' }, opts: { pid: 20, timeoutMs: 300000 } });
-
-  const missing = await call('ai3d', { action: 'gs_submit', seg_task_id: 's1' });
-  assert.match(missing.content[0].text, /UNKNOWN_SEGMENT: s1; call ai3d\(action="gs_segment"\) first/);
-  const seg = JSON.parse((await call('ai3d', { action: 'gs_segment', video_path: '/a/cup.mov' })).content[0].text);
-  assert.equal(seg.seg_task_id, 's1');
-  assert.match(seg.subject_image_ref, /^img:\d+$/);
-  assert.equal(seg.subject_uri, undefined, 'internal fields stay in the server');
-  assert.deepEqual(seen[1], { method: 'ai3d_gs_segment', params: { video_path: '/a/cup.mov', wait_s: 120 }, opts: { pid: 20, timeoutMs: 420000 } });
-  await call('ai3d', { action: 'gs_submit', seg_task_id: 's1' });
-  assert.deepEqual(seen[2].params, { subject_uri: 'tos-subject', req_json: { req_type: 1, vid: 'v1' } });
-
-  await call('ai3d', { action: 'tasks', kind: 'image', count: 5 });
-  assert.deepEqual(seen[3], { method: 'ai3d_tasks', params: { kind: 'image', cursor: undefined, count: 5 }, opts: { pid: 20 } });
-  const one = JSON.parse((await call('ai3d', { action: 'tasks', kind: 'image', task_id: 't1', wait_s: 60 })).content[0].text);
-  assert.deepEqual(one, { kind: 'image', ok: 'ai3d_task' });
-  assert.deepEqual(seen[4], { method: 'ai3d_task', params: { task_id: 't1', wait_s: 60 }, opts: { pid: 20, timeoutMs: 90000 } });
-  const stray = await call('ai3d', { action: 'tasks', kind: 'image', wait_s: 60 });
-  assert.match(stray.content[0].text, /wait_s only applies together with task_id/);
-
-  await call('ai3d', { action: 'import', project_path: '/proj/B', task_id: 't1', kind: 'image' });
-  assert.deepEqual(seen[5], { method: 'ai3d_import', params: { task_id: 't1', kind: 'image' }, opts: { projectPath: '/proj/B', timeoutMs: 180000 } });
-  const tooLong = await call('ai3d', { action: 'tasks', kind: 'image', task_id: 't1', wait_s: 601 });
-  assert.match(tooLong.content[0].text, /INVALID_ARGUMENTS\(ai3d\): wait_s/);
-  // The history API refuses pages of more than 20.
-  const tooMany = await call('ai3d', { action: 'tasks', kind: 'image', count: 21 });
-  assert.match(tooMany.content[0].text, /INVALID_ARGUMENTS\(ai3d\): count/);
-  assert.equal(seen.length, 6);
-  // One task is queried by id alone; listing needs to know which history.
-  const bare = JSON.parse((await call('ai3d', { action: 'tasks', task_id: 't2' })).content[0].text);
-  assert.deepEqual(bare, { ok: 'ai3d_task' });
-  assert.deepEqual(seen[6].params, { task_id: 't2', wait_s: 0 });
-  const unlisted = await call('ai3d', { action: 'tasks' });
-  assert.match(unlisted.content[0].text, /INVALID_ARGUMENTS: kind is required to list the history/);
-  assert.equal(seen.length, 7);
 });
 
 test('ar_video tool goes to the target project window, where the task is composed', async () => {

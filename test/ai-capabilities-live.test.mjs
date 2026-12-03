@@ -5,6 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CapabilityAtlas, readAiCapabilities } from '../src/capabilities.mjs';
 import { createServer } from '../src/server.mjs';
 import { tmpdir } from './tmp.mjs';
+import pluginLibrary from '../editor-plugin/library.cjs';
 
 const list = { profile_id: 'material_image', default_algorithm_id: 'image-a', algorithms: [{ algorithm_id: 'image-a', display_name: 'Image A' }], has_more: true, next_page_token: 'next-exact', catalog_revision: 'catalog-v1' };
 const detail = { profile_id: 'material_video', algorithm: { algorithm_id: 'video-a', display_name: 'Video A' }, capability_revision: 'detail-v2', fields: [{ key: 'duration', type: 'enum', values: [5, 10] }], defaults: { duration: 5 }, input_ports: [{ port: 'source_image', min_count: 1, max_count: 1 }], output_constraints: { max_duration_seconds: 10 } };
@@ -57,6 +58,72 @@ test('algorithm details fail closed when identity, revision or fields are missin
   for (const data of [{ ...detail, algorithm: { algorithm_id: 'wrong' } }, { ...detail, capability_revision: undefined }, { ...detail, fields: undefined }]) {
     await assert.rejects(readAiCapabilities({ official: { callJson: async () => ({ ok: true, data }) }, instance_id: '1', profile_id: 'material_video', algorithm_id: 'video-a' }), /AI_CAPABILITIES_BAD_RESPONSE/);
   }
+});
+
+test('3D capabilities preserve live availability and native motion preset schemas', async () => {
+  const calls = [];
+  const motion = { profile_id: 'skeletal_animation', text_enabled: false, parameters: { motion_source: ['preset', 'video'] } };
+  const preset = { algorithm_id: 'walk', name: '走路', motion_source: 'preset', parameters: { motion_source: 'preset', preset_motion_id: 'walk' } };
+  const replies = [[motion], { items: [preset], next_page_token: 'next-exact' }, preset, { items: [preset] }];
+  const official = { callJson: async (name, args) => { calls.push([name, args]); return { ok: true, trace_id: 'trace-3d', data: replies.shift() }; } };
+  const base = { official, instance_id: '1', profile_id: 'skeletal_animation' };
+  assert.deepEqual(await readAiCapabilities(base), { source: 'official_live', ...motion, trace_id: 'trace-3d' });
+  const catalog = await readAiCapabilities({ ...base, query_mode: 'algorithm_list', page_token: 'prior-exact', limit: 2 });
+  assert.deepEqual(catalog.items, [preset]);
+  assert.equal(catalog.next_page_token, 'next-exact');
+  assert.deepEqual(calls[0], ['dyeh_ai_assets_tools', { instance_id: '1', operation: 'get_dyeh_effect_generation', params: { action: 'capabilities', profile_id: 'skeletal_animation', query_mode: 'profiles' } }]);
+  assert.deepEqual(calls[1][1].params, { action: 'capabilities', profile_id: 'skeletal_animation', query_mode: 'algorithm_list', page_size: 2, page_token: 'prior-exact' });
+  assert.deepEqual(await readAiCapabilities({ ...base, algorithm_id: 'walk' }), { source: 'official_live', profile_id: 'skeletal_animation', ...preset, trace_id: 'trace-3d' });
+  assert.match((await readAiCapabilities({ ...base, query_mode: 'algorithm_list' })).pagination_warning, /不能.*确认/);
+});
+
+test('3D queries reject incomplete identities, availability, duplicate presets and invalid modes', async () => {
+  for (const data of [[], [{ profile_id: 'wrong', text_enabled: false, parameters: { motion_source: ['preset'] } }], [{ profile_id: 'skeletal_animation' }], [{ profile_id: 'skeletal_animation', text_enabled: false }]]) {
+    await assert.rejects(readAiCapabilities({ official: { callJson: async () => ({ ok: true, data }) }, instance_id: '1', profile_id: 'skeletal_animation' }), /AI_CAPABILITIES_BAD_RESPONSE/);
+  }
+  const model = { profile_id: 'model_3d', parameters: { reference_mode: ['image', 'video'] }, video_requires_subject_confirmation: true };
+  const official = { callJson: async () => ({ ok: true, data: [model] }) };
+  assert.deepEqual(await readAiCapabilities({ official, instance_id: '1', profile_id: 'model_3d' }), { source: 'official_live', ...model });
+  await assert.rejects(readAiCapabilities({ official: { callJson: async () => ({ ok: true, data: [{ profile_id: 'model_3d' }] }) }, instance_id: '1', profile_id: 'model_3d' }), /AI_CAPABILITIES_BAD_RESPONSE/);
+  const noCall = { callJson: () => assert.fail('invalid modes must not reach the editor') };
+  for (const args of [{ profile_id: 'model_3d', query_mode: 'algorithm_list' }, { profile_id: 'model_3d', limit: 2 }, { profile_id: 'skeletal_animation', query_mode: 'algorithm_detail' }, { profile_id: 'skeletal_animation', query_mode: 'algorithm_list', algorithm_id: 'walk' }]) {
+    await assert.rejects(readAiCapabilities({ official: noCall, instance_id: '1', ...args }), /INVALID_ARGUMENTS/);
+  }
+  const preset = { algorithm_id: 'walk', name: '走路', motion_source: 'preset' };
+  for (const data of [{ items: [{}] }, { items: [preset, preset] }, { items: [{ ...preset, motion_source: 'text' }] }]) {
+    await assert.rejects(readAiCapabilities({ official: { callJson: async () => ({ ok: true, data }) }, instance_id: '1', profile_id: 'skeletal_animation', query_mode: 'algorithm_list' }), /AI_CAPABILITIES_BAD_RESPONSE/);
+  }
+  for (const data of [{ ...preset, algorithm_id: 'wrong' }, { ...preset, parameters: { preset_motion_id: 'wrong', motion_source: 'preset' } }]) {
+    await assert.rejects(readAiCapabilities({ official: { callJson: async () => ({ ok: true, data }) }, instance_id: '1', profile_id: 'skeletal_animation', algorithm_id: 'walk' }), /AI_CAPABILITIES_BAD_RESPONSE/);
+  }
+  for (const has_more of [true, false]) {
+    const out = await readAiCapabilities({ official: { callJson: async () => ({ ok: true, data: { items: [preset], has_more } }) }, instance_id: '1', profile_id: 'skeletal_animation', query_mode: 'algorithm_list' });
+    assert.equal(typeof out.pagination_warning === 'string', has_more);
+  }
+});
+
+test('3D atlas routes exclusively to official tools and MCP exposes capability queries', async (t) => {
+  assert.equal(Object.keys(pluginLibrary.METHODS).some(name => name.startsWith('ai3d_')), false);
+  assert.equal(Object.hasOwn(pluginLibrary.REQUIRED, 'ai3d'), false);
+  const atlas = new CapabilityAtlas({ stateDir: tmpdir('xs-3d-map-'), editorVersion: '10.0.0' });
+  for (const id of ['model_3d', 'skeletal_animation']) assert.deepEqual(atlas.overview().ai_pipelines.find(p => p.profile_id === id).tools, ['dyeh_ai_assets_tools']);
+  const calls = [];
+  const server = createServer({ atlas, flatTools: true, listInstances: () => [], official: { listTools: async () => [], status: () => ({}), callJson: async (name, args) => {
+    if (name === 'list_instances') return { instances: [{ instance_id: '3d', generation: '42-1', project_path: '/tmp/3d-project' }] };
+    calls.push(args); return { ok: true, data: args.params.profile_id === 'skeletal_animation' ? { items: [{ algorithm_id: 'walk', name: '走路', motion_source: 'preset' }] } : [{ profile_id: 'model_3d', parameters: { reference_mode: ['image', 'video'] } }] };
+  } }, callPlugin: async () => assert.fail('3D uses official MCP only') });
+  const [a, b] = InMemoryTransport.createLinkedPair(); const client = new Client({ name: '3d-test', version: '1' });
+  await Promise.all([server.connect(a), client.connect(b)]); t.after(() => client.close());
+  assert.equal((await client.listTools()).tools.some(t => t.name === 'ai3d'), false);
+  const result = await client.callTool({ name: 'editor_capabilities', arguments: { project_path: '/tmp/3d-project', ai_profile: 'model_3d', ai_query: 'profiles' } });
+  assert.equal(result.isError, undefined);
+  assert.equal(JSON.parse(result.content[0].text).profile_id, 'model_3d');
+  assert.equal(calls[0].instance_id, '3d');
+  assert.deepEqual(calls[0].params, { action: 'capabilities', profile_id: 'model_3d', query_mode: 'profiles' });
+  const motions = await client.callTool({ name: 'editor_capabilities', arguments: { project_path: '/tmp/3d-project', ai_profile: 'skeletal_animation', ai_query: 'algorithm_list', limit: 2 } });
+  assert.equal(motions.isError, undefined);
+  assert.equal(JSON.parse(motions.content[0].text).items[0].algorithm_id, 'walk');
+  assert.deepEqual(calls[1].params, { action: 'capabilities', profile_id: 'skeletal_animation', query_mode: 'algorithm_list', page_size: 2 });
 });
 
 test('MCP routes AI catalog targets independently of menu refresh and rejects mixed query modes', async (t) => {

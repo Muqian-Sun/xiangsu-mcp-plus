@@ -60,8 +60,6 @@ const M = {
   aiMakeupManager: '@orion/Business/AssetsLibrary/Core/Control/AIMakeupManager/AIMakeupManager',
   aiMakeupConst: '@orion/Business/AssetsLibrary/Core/Control/AIMakeupManager/const',
   makeupEntity: '@orion/Business/MakeupExtraction/MakeupEntity',
-  ai3dConst: '@orion/Business/AssetsLibrary/Core/Control/AI3DManager/const',
-  ai3dUtils: '@orion/Business/AssetsLibrary/Core/Control/AI3DManager/utils',
   uploadApi: '@orion/Business/API/upload_api',
   aigcUtils: '@orion/Business/Utils/utils',
   lokiUtils: '@orion/Business/Utils/LokiAsset/utils',

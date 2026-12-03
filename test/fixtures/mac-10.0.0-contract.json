@@ -1,6 +1,4 @@
 {
-  "source_commit": "2c986cf9df73cd7d49d81e2a93ea3b524849627f",
-  "version": "0.10.0",
   "tools": [
     {
       "name": "account_status",
@@ -288,101 +286,6 @@
         },
         "required": [
           "graph_id"
-        ],
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "ai3d",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "project_path": {
-            "description": "Target project path (omit when only one window is open).",
-            "type": "string"
-          },
-          "instance_id": {
-            "description": "Official instance_id (alternative to project_path).",
-            "type": "string"
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "submit_image",
-              "submit_animation",
-              "gs_segment",
-              "gs_submit",
-              "tasks",
-              "import",
-              "cancel"
-            ],
-            "description": "Operation."
-          },
-          "image_path": {
-            "description": "submit_image: absolute path of the reference image.",
-            "type": "string",
-            "minLength": 1
-          },
-          "precision": {
-            "description": "submit_image: low=1000, medium=10000, high=50000; default medium.",
-            "type": "string",
-            "enum": [
-              "low",
-              "medium",
-              "high"
-            ]
-          },
-          "video_path": {
-            "description": "submit_animation / gs_segment: absolute path of the reference video.",
-            "type": "string",
-            "minLength": 1
-          },
-          "model": {
-            "description": "submit_animation: whole/upper_body/lower_body/arm or local .fbx path; default whole.",
-            "type": "string",
-            "minLength": 1
-          },
-          "seg_task_id": {
-            "description": "gs_submit: seg_task_id returned by gs_segment.",
-            "type": "string",
-            "minLength": 1
-          },
-          "kind": {
-            "description": "tasks (required when listing history) / import (required): image, animation, or gs.",
-            "type": "string",
-            "enum": [
-              "image",
-              "animation",
-              "gs"
-            ]
-          },
-          "task_id": {
-            "description": "tasks (optional single) / import / cancel (required): task_id.",
-            "type": "string",
-            "minLength": 1
-          },
-          "wait_s": {
-            "description": "gs_segment (min 10, default 120) / tasks with task_id (default 0): max wait seconds.",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 600
-          },
-          "cursor": {
-            "description": "tasks: page cursor (next_cursor).",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "count": {
-            "description": "tasks: items per page, default 20.",
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 20
-          }
-        },
-        "required": [
-          "action"
         ],
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false
@@ -1480,11 +1383,22 @@
             "type": "boolean"
           },
           "ai_profile": {
-            "description": "Read live material image/video algorithms; requires an open signed-in editor. Separate from query/category/from_functions/refresh.",
+            "description": "Live AI capabilities from a signed-in editor. Material profiles default to algorithm_list; 3D profiles default to profiles. Separate from menu queries.",
             "type": "string",
             "enum": [
               "material_image",
-              "material_video"
+              "material_video",
+              "model_3d",
+              "skeletal_animation"
+            ]
+          },
+          "ai_query": {
+            "description": "With ai_profile: profiles reads 3D availability; algorithm_list/detail queries material styles or skeletal animation presets. model_3d has no algorithm catalog.",
+            "type": "string",
+            "enum": [
+              "profiles",
+              "algorithm_list",
+              "algorithm_detail"
             ]
           },
           "algorithm_id": {
@@ -6594,14 +6508,6 @@
     "ai_combine_apply": "aiCombineApply",
     "ai_video_node": "aiVideoNode",
     "ai_video_results": "aiVideoResults",
-    "ai3d_image_submit": "ai3dImageSubmit",
-    "ai3d_animation_submit": "ai3dAnimationSubmit",
-    "ai3d_gs_segment": "ai3dGsSegment",
-    "ai3d_gs_submit": "ai3dGsSubmit",
-    "ai3d_tasks": "ai3dTasks",
-    "ai3d_task": "ai3dTask",
-    "ai3d_import": "ai3dImport",
-    "ai3d_cancel": "ai3dCancel",
     "ar_video_submit": "arVideoSubmit",
     "ar_video_tasks": "arVideoTasks",
     "ar_video_task": "arVideoTask",

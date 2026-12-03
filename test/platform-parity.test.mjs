@@ -1,4 +1,4 @@
-// Captured by executing the unmodified Mac 0.10.0 release (2c986cf), not generated from this branch.
+// Captured by executing the Mac editor-10.0.0 implementation, not generated from this branch.
 import './tmp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,9 +7,9 @@ import { createRequire } from 'node:module';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createServer } from '../src/server.mjs';
-const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/mac-0.10.0-contract.json', import.meta.url), 'utf8'));
+const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/mac-10.0.0-contract.json', import.meta.url), 'utf8'));
 
-test('all Mac 0.10.0 extension tools retain their names, schemas and annotations on either OS', async t => {
+test('all Mac editor-10.0.0 extension tools retain their names, schemas and annotations on either OS', async t => {
   const server = createServer({ flatTools: true, frontApp: async () => null, official: { listTools: async () => [], status: () => ({ connected: false }) } });
   const client = new Client({ name: 'platform-parity', version: '1' });
   t.after(async () => { await client.close(); await server.close(); });
@@ -20,7 +20,7 @@ test('all Mac 0.10.0 extension tools retain their names, schemas and annotations
   assert.deepEqual(actual, baseline.tools);
 });
 
-test('all Mac 0.10.0 plugin RPC methods remain registered and executable on either OS', () => {
+test('all Mac editor-10.0.0 plugin RPC methods remain registered and executable on either OS', () => {
   const { METHODS, Library } = createRequire(import.meta.url)('../editor-plugin/library.cjs');
   assert.deepEqual(METHODS, baseline.plugin_methods);
   for (const [rpc, method] of Object.entries(baseline.plugin_methods)) assert.equal(typeof Library.prototype[method], 'function', `${rpc} -> ${method}`);
