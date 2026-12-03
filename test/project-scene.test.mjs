@@ -210,7 +210,7 @@ test('rename recovery routes native status commit rollback and preserves not_fou
 
 async function connect(plugin, deps = {}) {
   const calls = [];
-  const server = createServer({ official: { status: () => ({ connected: true }), listTools: async () => [], callJson: async () => ({ instances: [{ instance_id: '2', project_path: '/active' }] }) }, listInstances: () => [{ pid: 7 }], callPlugin: async (...args) => { calls.push(args); return plugin(...args); }, ...deps });
+  const server = createServer({ platform: 'darwin', official: { status: () => ({ connected: true }), listTools: async () => [], callJson: async () => ({ instances: [{ instance_id: '2', project_path: '/active' }] }) }, listInstances: () => [{ pid: 7 }], callPlugin: async (...args) => { calls.push(args); return plugin(...args); }, ...deps });
   const client = new Client({ name: 'test', version: '0' });
   const [a,b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

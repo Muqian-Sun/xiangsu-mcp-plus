@@ -565,7 +565,13 @@ export function createServer(deps = {}) {
     const got = await d.callPlugin(method, { image_path, ...params }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: IMAGE_AI_TIMEOUT_MS });
     const where = dir ?? (out_dir ? saveDir(out_dir) : d.framesDir());
     const file = path.join(where, `${stem ?? path.basename(image_path, path.extname(image_path))}_${suffix}.png`);
-    fs.copyFileSync(got.output, file);
+    const source = fs.readFileSync(got.output);
+    const format = sniffImage(source);
+    if (format !== 'image/png' && format !== 'image/jpeg') throw Error(`IMAGE_AI_OUTPUT_FORMAT: ${got.output}`);
+    // Windows 10 returned JPEG bytes from an upscale cache file named .png. Match the saved extension.
+    const pngBytes = format === 'image/jpeg' ? await d.jpegToPng(source) : source;
+    if (sniffImage(pngBytes) !== 'image/png') throw Error('IMAGE_AI_PNG_CONVERSION_FAILED');
+    fs.writeFileSync(file, pngBytes);
     const summary = { file, ...(got.mode ? { mode: got.mode } : {}), ...info, ...(out_dir ? {} : { note_files: '临时文件，24 小时后删除；要留存请传 out_dir' }) };
     return { content: [{ type: 'text', text: JSON.stringify(summary, null, 2) }, { type: 'image', mimeType: 'image/jpeg', data: (await previewJpeg(file)).toString('base64') }] };
   };
@@ -594,6 +600,13 @@ export function createServer(deps = {}) {
     sort: workSort,
   };
 
+  // The editor 10.0.0 Windows rename IPC has no usable prepare receipt and does not rename
+  // a closed disposable project. Keep the Mac transaction; do not advertise it on Windows.
+  const unsupportedOwnTools = (d.platform ?? process.platform) === 'win32' ? new Set(['project_rename']) : new Set();
+  const windowsVfxImportUnavailable = (d.platform ?? process.platform) === 'win32';
+  const quietText = (d.platform ?? process.platform) === 'win32'
+    ? 'The window opens minimized. Windows may briefly activate it or deny restoring the previous foreground window; background.focus_kept_on names the last observed non-editor app, and background.focus_error reports an unresolved denial. While minimized: capture_preview / preview_frames shoot the render output, get_scene_view refuses with an explanation, interact_by_dsl screenshots come back black.'
+    : QUIET_TEXT;
   const tools = [
     {
       name: 'ext_status',
@@ -614,7 +627,7 @@ export function createServer(deps = {}) {
           const state = await d.callPlugin('project_state', {}, { pid: w.pid, timeoutMs: 5000 }).catch(() => null);
           windows.push({ ...w, instance_id: ids.get(w.pid) ?? null, unsaved_changes: state ? state.changed : null, self_check });
         }
-        return text({ official, plugin_install: d.pluginInstall ?? null, windows });
+        return text({ official, plugin_install: d.pluginInstall ?? null, windows, ...(unsupportedOwnTools.size ? { unsupported_tools: [...unsupportedOwnTools] } : {}) });
       },
     },
     {
@@ -622,7 +635,7 @@ export function createServer(deps = {}) {
       keywords: '打开 工程 窗口 open',
       description:
         'Open an existing Xiangsu project in a new window. Returns the window pid and official instance_id; already open, it returns as-is without changing that window. ' +
-        QUIET_TEXT +
+        quietText +
         ' Older projects may pop an upgrade dialog needing a click in the editor.',
       shape: { path: z.string().min(1).describe('Absolute path of the project folder (contains effect.dyehpj).') },
       run: async (a) => text(await projects.open(a)),
@@ -630,7 +643,7 @@ export function createServer(deps = {}) {
     {
       name: 'project_new',
       keywords: '新建 工程 空白 new create',
-      description: 'Create a blank Xiangsu project, saved to path on first save (the directory must not exist or must be empty). Needs any project window already open. Returns the new window pid and official instance_id. ' + QUIET_TEXT,
+      description: 'Create a blank Xiangsu project, saved to path on first save (the directory must not exist or must be empty). Needs any project window already open. Returns the new window pid and official instance_id. ' + quietText,
       shape: { path: z.string().min(1).describe('Absolute path of the folder to save the new project into.') },
       run: async (a) => text(await projects.create(a)),
     },
@@ -1155,7 +1168,7 @@ export function createServer(deps = {}) {
       name: 'works_open',
       keywords: '打开 作品 编辑器 学习 works open',
       description: 'Download a homepage work and open it in a new editor window (homepage open-work flow; no upgrade dialog, project unsaved). Returns pid, official instance_id, project directory — then study it with get_scene, capture_preview, ... ' +
-        QUIET_TEXT +
+        quietText +
         ' When done: project_close (discard_changes=true), then works_cleanup; the download survives while a window holds it.',
       shape: { ...target, template_id: z.string().describe('A template_id from works_list / works_search / works_by_effect.') },
       run: async (a) => {
@@ -3003,16 +3016,22 @@ export function createServer(deps = {}) {
     },
     {
       name: 'ai_vfx',
-      keywords: 'AI 生成 画面 特效 任务 导入 取消 ai vfx submit tasks import cancel',
-      description: `Library 「AI 生成 › 画面特效」 (9.8.3) pipeline: action=submit generates a full-screen visual effect from prompt and/or reference assets (≤10 images, 1 video ≤60 s, spends quota); action=tasks lists/waits (succeeded returns 6-frame preview_image_file); action=import imports as Surface Graph; action=cancel.`,
+      keywords: windowsVfxImportUnavailable ? 'AI 生成 画面 特效 任务 取消 ai vfx submit tasks cancel' : 'AI 生成 画面 特效 任务 导入 取消 ai vfx submit tasks import cancel',
+      description: windowsVfxImportUnavailable
+        ? 'Library 「AI 生成 › 画面特效」 pipeline: action=submit generates a full-screen visual effect from prompt and/or reference assets (≤10 images, 1 video ≤60 s, spends quota); action=tasks lists/waits (succeeded returns 6-frame preview_image_file); action=cancel.'
+        : `Library 「AI 生成 › 画面特效」 (9.8.3) pipeline: action=submit generates a full-screen visual effect from prompt and/or reference assets (≤10 images, 1 video ≤60 s, spends quota); action=tasks lists/waits (succeeded returns 6-frame preview_image_file); action=import imports as Surface Graph; action=cancel.`,
       shape: {
         ...target,
-        action: z.enum(['submit', 'tasks', 'import', 'cancel']).describe('Operation: submit, tasks, import, or cancel.'),
+        action: windowsVfxImportUnavailable
+          ? z.enum(['submit', 'tasks', 'cancel']).describe('Operation: submit, tasks, or cancel.')
+          : z.enum(['submit', 'tasks', 'import', 'cancel']).describe('Operation: submit, tasks, import, or cancel.'),
         prompt: z.string().optional().describe('submit: effect description.'),
         reference_images: z.array(absPath('参考图')).max(10).optional().describe('submit: reference images (PNG/JPG/JPEG).'),
         reference_video: absPath('参考视频').optional().describe('submit: reference video (MP4/MOV).'),
         duration_s: z.number().int().min(1).max(10).optional().describe('submit: duration in seconds, default 5.'),
-        task_id: z.string().min(1).optional().describe('tasks (optional single) / import / cancel (required): task_id.'),
+        task_id: z.string().min(1).optional().describe(windowsVfxImportUnavailable
+          ? 'tasks (optional single) / cancel (required): task_id.'
+          : 'tasks (optional single) / import / cancel (required): task_id.'),
         wait_s: z.number().int().min(0).max(AI_VFX_MAX_WAIT_S).optional().describe(`tasks with task_id: max wait seconds (max ${AI_VFX_MAX_WAIT_S}).`),
         offset: z.number().int().min(0).optional().describe('tasks: paging offset, default 0.'),
         count: z.number().int().min(1).max(20).optional().describe('tasks: items per page, default 20.'),
@@ -3038,6 +3057,7 @@ export function createServer(deps = {}) {
           return text(await d.callPlugin('ai_vfx_tasks', { offset, count }, { ...win, timeoutMs: 120000 }));
         }
         if (action === 'import') {
+          if (windowsVfxImportUnavailable) throw Error('AI_VFX_IMPORT_UNAVAILABLE_ON_WINDOWS: the editor did not confirm scene import; use tasks to inspect the generated preview');
           if (!task_id) throw Error('INVALID_ARGUMENTS(ai_vfx): task_id is required for action=import');
           return plugin('ai_vfx_import', 300000)({ project_path, instance_id, task_id });
         }
@@ -3268,7 +3288,7 @@ export function createServer(deps = {}) {
       run: plugin('graph_params', 30000),
     },
   ];
-  const own = new Map(tools.map((t) => [t.name, { ...t, schema: z.strictObject(t.shape) }]));
+  const own = new Map(tools.filter((t) => !unsupportedOwnTools.has(t.name)).map((t) => [t.name, { ...t, schema: z.strictObject(t.shape) }]));
 
   // Official tools listed unchanged whose calls are partly served here.
   const intercepted = {
@@ -3331,10 +3351,11 @@ export function createServer(deps = {}) {
     return failure(`${body.slice(0, OFFICIAL_ERROR_CHARS)}\n…（官方报错共 ${body.length} 字，已截断，全文在 ${file}）`);
   };
 
-  const listOfficialCached = async () => (await d.official.listTools()).filter((t) => !own.has(t.name) && !catalog.has(t.name));
+  const listOfficialCached = async () => (await d.official.listTools()).filter((t) => !unsupportedOwnTools.has(t.name) && !own.has(t.name) && !catalog.has(t.name));
   const findOfficial = async (name) => (await listOfficialCached()).find((t) => t.name === name);
 
   const callTool = async (name, args) => {
+    if (unsupportedOwnTools.has(name)) return unknownTool(name);
     const t = own.get(name);
     if (t) {
       const { args: cleanArgs } = normalizeIntention(args, { isOwn: true });

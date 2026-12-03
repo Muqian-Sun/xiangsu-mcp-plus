@@ -16,41 +16,27 @@
 
 ## 安装
 
-macOS 先安装并启动一次像塑。安装器会自动准备 Node.js 24+，无需单独安装 Node 或使用 sudo。
+先安装 **Node.js 24+**，并安装、启动一次像塑。以下命令在 **macOS 终端和 Windows PowerShell 相同**；安装器自动识别系统、像塑安装位置与插件目录。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Muqian-Sun/xiangsu-mcp-plus/main/install.sh | /bin/bash
+```sh
+npx -y --package=@muqian/xiangsu-mcp-plus@0.11.0 xiangsu-mcp-plus-install
 ```
 
-Windows 适配尚未发布到 npm；在本分支源码目录使用 Windows 原生 Node.js 24+：
+启动 MCP 服务也使用同一命令：`npx -y @muqian/xiangsu-mcp-plus@0.11.0`。Claude Code 和 Codex 的注册命令：
 
-```powershell
-npm ci
-$env:XIANGSU_APP = 'D:\应用程序\Douyin AR' # 默认位置可省略
-node scripts/install.mjs
-node src/server.mjs
+```sh
+claude mcp add -s user xiangsu -- npx -y @muqian/xiangsu-mcp-plus@0.11.0
+codex mcp add xiangsu -- npx -y @muqian/xiangsu-mcp-plus@0.11.0
 ```
 
-Windows 环境、预检和实机边界见 [Windows 说明](docs/WINDOWS.md)。
-
-按客户端选择一条注册命令：
-
-```bash
-# Claude Code
-claude mcp add -s user xiangsu -- "$HOME/.xiangsu-mcp-plus/bin/xiangsu-mcp-plus"
-
-# Codex
-codex mcp add xiangsu -- "$HOME/.xiangsu-mcp-plus/bin/xiangsu-mcp-plus"
-```
-
-Cursor 等客户端填写以下 JSON，`command` 使用安装器打印的实际路径：
+Cursor 等客户端使用同一 JSON：
 
 ```json
 {
   "mcpServers": {
     "xiangsu": {
-      "command": "/Users/你的用户名/.xiangsu-mcp-plus/bin/xiangsu-mcp-plus",
-      "args": []
+      "command": "npx",
+      "args": ["-y", "@muqian/xiangsu-mcp-plus@0.11.0"]
     }
   }
 }
@@ -58,7 +44,7 @@ Cursor 等客户端填写以下 JSON，`command` 使用安装器打印的实际�
 
 插件自动安装；已经打开的工程需保存后重开。AI 生成等操作耗时较长，Codex 可在 `~/.codex/config.toml` 的 `[mcp_servers.xiangsu]` 下设 `tool_timeout_sec = 1500`。
 
-macOS 已有 Node.js 24+ 也可用 `npx -y @muqian/xiangsu-mcp-plus` 启动。Windows 发布前不要用 npm 上的 macOS 包代替本分支。服务已包含官方工具；像塑自带 skill 若要求服务名 `xiangsu-mcp-manager`，可保留官方配置。
+像塑装在非默认位置时，在客户端配置里设置 `XIANGSU_APP`。Windows 运行原生 Node.js，环境、预检和已知边界见 [Windows 说明](docs/WINDOWS.md)。`project_rename` 在 Windows 隐藏；画面 VFX 的导入限制也在该文档列明。服务已包含官方工具；像塑自带 skill 若要求服务名 `xiangsu-mcp-manager`，可保留官方配置。
 
 ## 使用
 
@@ -103,4 +89,4 @@ node src/server.mjs
 
 ## English
 
-Unofficial macOS and Windows MCP for Douyin AR, adapted to editor 10.0.0. Combines official tools with asset browsing, scene editing, AI workflows, preview capture, compilation checks and playtesting. The macOS installer prepares Node.js 24+ automatically; Windows currently runs from this branch with native Node.js 24+. For learning and personal creation only; do not copy or republish other creators’ works.
+Unofficial macOS and Windows MCP for Douyin AR, adapted to editor 10.0.0. Install Node.js 24+ first. Both systems use the same npm package, npx command and client configuration; the runtime detects the OS automatically. See the Windows notes for native rename and VFX import limitations. For learning and personal creation only; do not copy or republish other creators’ works.

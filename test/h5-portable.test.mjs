@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from './tmp.mjs';
-import { buildH5Bundle, subsetH5Font } from '../src/h5.mjs';
+import { buildH5Bundle, h5PythonEnvironment, subsetH5Font } from '../src/h5.mjs';
 const AdmZip = createRequire(import.meta.url)('adm-zip');
 
 function fixture() {
@@ -49,10 +49,29 @@ for (const explicit of [false, true]) test(`H5 pipeline uses ${explicit ? 'expli
   for (const call of python) {
     assert.equal(call.file, explicit ? process.env.XIANGSU_PYTHON : process.platform === 'win32' ? 'python' : 'python3');
     assert.ok(call.args.includes(f.source));
+    if (process.platform === 'win32') {
+      assert.equal(call.options.env.PYTHONUTF8, '1');
+      const chrome = process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Google', 'Chrome', 'Application', 'chrome.exe');
+      if (chrome && fs.existsSync(chrome)) assert.equal(call.options.env.HYPERFRAMES_BROWSER_PATH, chrome);
+    }
   }
   assert.ok(f.calls.filter(c => c.args[0].endsWith('.mjs') || c.args[0].endsWith('.cjs')).every(c => c.file === process.execPath));
   const publish = f.calls.find(c => c.args[0].endsWith('publish-h5-artifact.cjs'));
   assert.equal(publish.args.at(-1), 'ArtifactStore/bundle.zip');
+});
+
+test('Windows H5 Python environment chooses an installed browser and UTF-8 without overriding a configured browser', () => {
+  const root = tmpdir('xs-h5-browser-');
+  const chrome = path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe');
+  fs.mkdirSync(path.dirname(chrome), { recursive: true });
+  fs.writeFileSync(chrome, 'fixture');
+  const env = { ProgramFiles: root, PYTHONUTF8: '0' };
+  const detected = h5PythonEnvironment(env, 'win32');
+  assert.equal(detected.HYPERFRAMES_BROWSER_PATH, chrome);
+  assert.equal(detected.PYTHONUTF8, '1');
+  const explicit = h5PythonEnvironment({ ...env, HYPERFRAMES_BROWSER_PATH: 'D:\\custom\\chrome.exe' }, 'win32');
+  assert.equal(explicit.HYPERFRAMES_BROWSER_PATH, 'D:\\custom\\chrome.exe');
+  assert.equal(h5PythonEnvironment(env, 'darwin'), undefined);
 });
 
 test('H5 refuses an archive whose bytes do not match the conversion digest', async () => {

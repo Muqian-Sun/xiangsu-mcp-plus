@@ -87,12 +87,21 @@ try {
       if (mode === 'flat') {
         const baseline = read(path.join(root, 'test/fixtures/mac-10.0.0-contract.json'));
         const actual = tools.map(({ name, inputSchema, outputSchema, annotations }) => ({ name, inputSchema, ...(outputSchema ? { outputSchema } : {}), ...(annotations ? { annotations } : {}) })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
-        assert.deepEqual(actual, baseline.tools, 'Packed tools must preserve the Mac editor-10.0.0 contracts');
+        const expected = process.platform === 'win32' ? structuredClone(baseline.tools.filter((tool) => tool.name !== 'project_rename')) : baseline.tools;
+        if (process.platform === 'win32') {
+          const vfx = expected.find((tool) => tool.name === 'ai_vfx');
+          assert.ok(vfx, 'Mac baseline must contain ai_vfx');
+          vfx.inputSchema.properties.action.enum = ['submit', 'tasks', 'cancel'];
+          vfx.inputSchema.properties.action.description = 'Operation: submit, tasks, or cancel.';
+          vfx.inputSchema.properties.task_id.description = 'tasks (optional single) / cancel (required): task_id.';
+        }
+        assert.deepEqual(actual, expected, 'Packed tools must preserve the supported editor-10.0.0 contracts');
       }
-      for (const name of ['editor_capabilities', 'graph_params', 'project_rename', 'managed_scene', 'compile_check', 'playthrough_test']) {
+      for (const name of ['editor_capabilities', 'graph_params', 'managed_scene', 'compile_check', 'playthrough_test', ...(process.platform === 'win32' ? [] : ['project_rename'])]) {
         if (mode === 'flat') assert.ok(names.includes(name), `Missing ${name}`);
         else assert.equal((await json('tool_describe', { name })).name, name);
       }
+      if (process.platform === 'win32' && mode === 'flat') assert.ok(!names.includes('project_rename'), 'Windows must not advertise the unusable rename transaction');
       const { contents } = await client.readResource({ uri: 'xiangsu://capabilities' });
       assert.ok(contents.length > 0 && contents[0].text.length > 0);
       const status = await json('ext_status', {});

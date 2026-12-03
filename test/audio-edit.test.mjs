@@ -13,7 +13,16 @@ import AdmZip from 'adm-zip';
 const work = tmpdir('audio-edit-');
 // Keep the test app isolated: expose only read-only media binaries, never a live editor plugin.
 // CI uses a system FFmpeg directory; local runs default to the installed editor's binaries.
-const mediaSource = process.env.XIANGSU_TEST_FFMPEG_DIR || path.join('/Applications/Douyin AR.app/Contents/Resources/BuiltinResource/ffmpeg', process.arch === 'arm64' ? 'arm64' : 'x64');
+const mediaSource = process.env.XIANGSU_TEST_FFMPEG_DIR || (() => {
+  const isolatedApp = process.env.XIANGSU_APP;
+  try {
+    delete process.env.XIANGSU_APP;
+    return path.dirname(editorFfmpeg());
+  } finally {
+    if (isolatedApp === undefined) delete process.env.XIANGSU_APP;
+    else process.env.XIANGSU_APP = isolatedApp;
+  }
+})();
 for (const binary of ['ffmpeg', 'ffprobe']) {
   const source = path.join(mediaSource, binary + (process.platform === 'win32' ? '.exe' : ''));
   if (!fs.existsSync(source)) throw Error(`AUDIO_TEST_BINARY_NOT_FOUND: ${source}; set XIANGSU_TEST_FFMPEG_DIR to a directory containing ffmpeg and ffprobe`);

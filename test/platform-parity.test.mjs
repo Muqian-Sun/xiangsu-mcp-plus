@@ -10,7 +10,7 @@ import { createServer } from '../src/server.mjs';
 const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/mac-10.0.0-contract.json', import.meta.url), 'utf8'));
 
 test('all Mac editor-10.0.0 extension tools retain their names, schemas and annotations on either OS', async t => {
-  const server = createServer({ flatTools: true, frontApp: async () => null, official: { listTools: async () => [], status: () => ({ connected: false }) } });
+  const server = createServer({ flatTools: true, platform: 'darwin', frontApp: async () => null, official: { listTools: async () => [], status: () => ({ connected: false }) } });
   const client = new Client({ name: 'platform-parity', version: '1' });
   t.after(async () => { await client.close(); await server.close(); });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -18,6 +18,55 @@ test('all Mac editor-10.0.0 extension tools retain their names, schemas and anno
   const { tools } = await client.listTools();
   const actual = tools.map(({ name, inputSchema, outputSchema, annotations }) => ({ name, inputSchema, ...(outputSchema ? { outputSchema } : {}), ...(annotations ? { annotations } : {}) })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   assert.deepEqual(actual, baseline.tools);
+});
+
+test('Windows omits the unusable rename transaction from discovery and calls', async t => {
+  const forwarded = [], pluginCalls = [];
+  const server = createServer({
+    flatTools: false,
+    platform: 'win32',
+    listInstances: () => [],
+    callPlugin: async (method) => { pluginCalls.push(method); throw Error('VFX_IMPORT_FORWARDED'); },
+    official: {
+      listTools: async () => [{ name: 'project_rename', description: 'unexpected official collision', inputSchema: { type: 'object' } }],
+      status: () => ({ connected: true }),
+      callTool: async (name) => { forwarded.push(name); throw Error('RENAME_FORWARDED'); },
+    },
+  });
+  const client = new Client({ name: 'windows-rename', version: '1' });
+  t.after(async () => { await client.close(); await server.close(); });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const names = (await client.listTools()).tools.map((tool) => tool.name);
+  assert.ok(!names.includes('project_rename'));
+  const found = [];
+  for (let offset = 0; offset !== null;) {
+    const page = JSON.parse((await client.callTool({ name: 'tool_search', arguments: { query: 'project_rename', offset } })).content[0].text);
+    found.push(...page.tools.map((tool) => tool.name));
+    offset = page.next_offset;
+  }
+  assert.ok(!found.includes('project_rename'));
+  for (const [name, args] of [
+    ['tool_describe', { name: 'project_rename' }],
+    ['tool_call', { name: 'project_rename', arguments: { action: 'inspect', path: '/unused' } }],
+    ['project_rename', { action: 'inspect', path: '/unused' }],
+  ]) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, true, name);
+    assert.match(result.content[0].text, /UNKNOWN_TOOL\(project_rename\)/);
+  }
+  const status = JSON.parse((await client.callTool({ name: 'ext_status', arguments: {} })).content[0].text);
+  assert.deepEqual(status.unsupported_tools, ['project_rename']);
+  const open = JSON.parse((await client.callTool({ name: 'tool_describe', arguments: { name: 'project_open' } })).content[0].text);
+  assert.match(open.description, /Windows may briefly activate it/);
+  const vfx = JSON.parse((await client.callTool({ name: 'tool_describe', arguments: { name: 'ai_vfx' } })).content[0].text);
+  assert.deepEqual(vfx.inputSchema.properties.action.enum, ['submit', 'tasks', 'cancel']);
+  assert.doesNotMatch(vfx.description, /action=import/);
+  const blockedImport = await client.callTool({ name: 'tool_call', arguments: { name: 'ai_vfx', arguments: { action: 'import', task_id: 'wf1' } } });
+  assert.equal(blockedImport.isError, true);
+  assert.match(blockedImport.content[0].text, /INVALID_ARGUMENTS\(ai_vfx\)/);
+  assert.deepEqual(pluginCalls, []);
+  assert.deepEqual(forwarded, []);
 });
 
 test('all Mac editor-10.0.0 plugin RPC methods remain registered and executable on either OS', () => {

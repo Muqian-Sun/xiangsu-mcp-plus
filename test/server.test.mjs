@@ -143,7 +143,7 @@ const OWN = [
   'works_list',
   'works_open',
   'works_search',
-];
+].filter((name) => process.platform !== 'win32' || name !== 'project_rename');
 
 function fakeOfficial({ tools = [{ name: 'get_scene', description: 'official', inputSchema: { type: 'object' } }], call } = {}) {
   const seen = [];

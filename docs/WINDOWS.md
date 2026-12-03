@@ -1,14 +1,42 @@
 # Windows 适配与实机验收
 
-本分支已同步 Mac 的像塑 10.0.0 能力契约，保留 Windows 原生路径、进程、窗口、媒体和安装适配。**Windows 适配尚未发布；npm 现有 macOS 包不能代替本分支验收。**
+0.11.0 统一 macOS / Windows 的像塑 10.0.0 支持，按运行系统自动选择路径、进程、窗口、媒体和安装实现。安装与客户端配置使用 [README 的同一条命令](../README.md#安装)。npm 0.11.0 开始提供统一安装入口；0.10.1 不含 Windows 支持。
 
-当前 10.0.0 同步移除了旧 `ai3d` 扩展，3D 改走官方 `dyeh_ai_assets_tools` 的 `model_3d` / `skeletal_animation`，并加入 `project_plan`、`agame_production`。下方 2026-12-02 至 12-03 的原业务流程结果来自像塑 9.9.1，作为历史证据保留；不能沿用到 10.0.0 未重跑的写入、生成和交付流程。
+## 当前支持边界
+
+- Windows 隐藏 `project_rename`：原生 prepare 无有效回执，真实目录没有改名。工具目录、搜索全分页、描述及直接调用均已真机核对。
+- Windows 画面 VFX 生成与预览成功；导入只写入序列帧资源、场景仍为空，原生返回“导入回执需要核验”。Windows 不提供 `ai_vfx.import`；已部分导入的任务不要重复追加。Mac 保留其原入口。
+- 12 月 4 日核心实测通过：素材库搜索与 package 应用，作品下载、打开、场景读取与清理，账号运营查询和 AI 历史，美妆五层贴图导入与场景读回，图片 AI 抠图、消除、重绘；超分实际返回 JPEG，已修复按字节识别并保存真正 PNG。手机预览已由用户扫码确认能正常播放。
+- 运营查询需要自己的只读后端和令牌配置；缺少配置会明确返回 `OPS_TOKEN_MISSING`。
+- AGame 已创建计划、编译并导入资源，原生仍报告 `hostAcceptance=incomplete`，完整游戏玩法未验收。AR motion、视频建模和完整脚本日志等流程仍有环境或样例限制，下面保留历史回执。自定义 GAN、实时变脸及正式送审未做本轮线上验收。
+- 问题请附上像塑版本、Node.js 版本、`ext_status` 和相关错误回执，在 [GitHub Issues](https://github.com/Muqian-Sun/xiangsu-mcp-plus/issues) 反馈。
+
+当前 10.0.0 同步移除了旧 `ai3d` 扩展，3D 改走官方 `dyeh_ai_assets_tools` 的 `model_3d` / `skeletal_animation`，并加入 `project_plan`、`agame_production`。下方 2026-12-02 至 12-03 的原业务流程结果来自像塑 9.9.1，作为历史证据保留；未在 10.0.0 重跑的功能族不能沿用旧结论。
 
 同步后的 Mac 全量回归为 **694 项：693 通过、0 失败、1 项按平台跳过**；两组故障注入分别证明 3D 能力路由和旧 `ai3d` RPC 回归会使测试变红。Windows 运行同一目录时，15 项 macOS 安装器测试和 1 项 macOS `sips` 测试按平台跳过；其余测试必须通过。
 
 同日通过新建的受限反向 SSH 通道在无影复验：Windows 原生 Node.js 24.21.0 全量 **694/678/0/16**，隔离包验收 **7 项**、原生预检 **10 项**通过；源码 ZIP 的两端 SHA-256 一致。随后从像塑官网提取 Windows 10.0.0 官方直链，CLI 下载 1,149,799,672 字节安装包并验证 Authenticode 有效，保存并正常关闭原测试工程后完成 9.9.1 → 10.0.0 升级。
 
 10.0.0 重启后 `ext_status` 实测官方 MCP 连接成功（44 个工具）、插件 0.10.1 保留、窗口无未保存改动，`self_check.ok=true`、`missing=[]`，全部功能族和细分操作为 true。实时 `model_3d` 与 `skeletal_animation` 能力查询通过：建模支持 image/video，视频需主体确认；骨骼动作支持 preset/video，当前账号 `text_enabled=false`。官方目录包含 `project_plan`、`agame_production`，不包含 Mac 说明中的 `start_record_video` / `stop_record_video`；Windows 使用扩展 `preview_record`，不得假定官方录屏工具存在。
+
+### 10.0.0 独立工程端到端复验（2026-12-03）
+
+- **工程与场景**：从已保存并正常关闭的临时工程切换到独立工程 `xs-win10-e2e-20261203`。`project_new`、原生 `ScreenTextJS` 文字创建、场景树读回与保存通过。临时工程首次 Save As 回执为 succeeded 但仍标记未保存，第二次原位保存后 `unsaved_changes=false`，关闭回执 `discarded_changes=false`。
+- **录制**：`preview_record` 实际生成 2 秒、720×1280、30 fps MP4；通过 SSH 取回文件，核对为可解析 MP4、887,141 字节、SHA-256 `2c6246e8b130f35d5d46e41a9d9b5409136a9236de79116678153e8dc8ea0d74`。未依赖 Windows 官方目录中缺失的成对录屏工具。
+- **3D 与骨骼动画**：单张机器人图经官方 `model_3d` 任务终态 succeeded，`open_preview` 成功，`import_results` 返回资源 `r6` 和场景对象 `s4`。复用该结果与实时“挥手”预设，`skeletal_animation` 任务也 succeeded、预览和导入成功，返回资源 `r14`、场景对象 `s15`；场景树读到 `Animator` 与 `SkinMeshRenderer`，保存后无未保存改动。视频建模、参考视频动作及文字动作未在本轮生成；文字动作当前账号开关为 false。
+- **H5 与整图出片**：旧版双图合成素材在 10.0.0 中完成压缩、审计、编译、两次一致转换与发布，ZIP 为 35,467 字节，摘要 `ad52b021b2435659385c6fa2ff1e513400caac23afd037ae2ec67a0a418d7013`，10 项图片槽适配通过。原生导入终态 succeeded，图上下文读到两个 Input、H5 Video 与 Combination；按实时 revision 提交整图，终态 `SUCCEEDED`、远端 `MATERIALIZED`。经 SSH 取回项目内 MP4，文件 SHA-256 与回执 `830ee3c4f2a8f112f9ca3b378010bfda8cae56b10678873f82ef87d2c2e30684` 一致，720×1280、24 fps、5 秒、23,796 字节。
+- **交付准备**：测试工程 `submit_prepare` 检测通过，包体积 7,766,316 字节，小于 8,388,608 字节上限；性能、相似度、原创性、完整性与包体积五项均通过。页面保留默认触发提示和后置摄像头，传入自定义提示或前置摄像头分别被页面拒绝，按页面实际配置复验通过。`mobile_preview` 上传预览包并返回二维码，随后 `submit_close` 关闭送审页；未调用 `submit_confirm`，手机实际扫码播放未测。
+- **H5 真机修复**：原 `h5_bundle_build` 在 180 秒超时；分阶段追踪定位到内置 `npx hyperframes@0.8.29 check --json` 等待托管浏览器。本机已装 Chrome，显式提供 `HYPERFRAMES_BROWSER_PATH` 后编译约 20 秒通过；仅给 Chrome 路径、不关闭遥测的单变量对照约 19 秒通过。Python 在 GBK 模式下曾打印子线程解码异常但仍退出 0。Windows H5 子进程现自动选择已安装 Chrome/Edge、启用 `PYTHONUTF8=1`，正式 MCP 构建约 52 秒返回 `outcome=ok`；本机回归及 Windows 环境注入故障验证均完成。
+- **回归夹具**：音频测试原默认路径写死为 Mac 路径；修复后 Windows 原生音频测试在无覆盖变量和显式 `XIANGSU_TEST_FFMPEG_DIR` 两种情况下均为 6/6，Mac 定向 6/6。旧版其余业务功能族、正式送审和手机实际播放不能由上述链路推断为 10.0.0 通过。
+
+### 10.0.0 追加真机回归（2026-12-04）
+
+- **上一轮回归（本次本地开发前）**：Mac Node.js 24 全量 703 项、702 通过、0 失败、1 项按平台跳过；Windows 原生 Node.js 24.21.0 全量 703 项、687 通过、0 失败、16 项按平台跳过。隔离包验收 7 项通过。Windows 测试子进程退出码为 0，数字已从 UTF-16LE 原始日志尾部按字段和总数核对。外层汇总脚本误把 Node 24 默认 spec 输出当成 TAP，另报 `TEST_COUNTS_MISSING`；该脚本问题单独保留。新改动须重新回归，不沿用这些数字。
+- **场景、编译与试玩**：独立工程内，受管对象创建、设置、读回、布局、故障注入、恢复和删除通过；TypeScript、材质、原生 DSL 创建的 VFX 均通过编译正例、实际故障反例和恢复。试玩的触摸、拖动、音频、帧差断言、缺失日志反例和超时清理通过。用户脚本日志正例仍被原生脚本挂载失败阻塞；同进程切工程反例在 10.0.0 未重跑。
+- **媒体与 H5**：音频探测、WAV 导出和双片段混音均有可复读文件；全量字体生成 47,200 字节 WOFF2，许可证一致。H5 源目录、brief 和工程目录同时含中文、空格、单引号时，压缩、编译、两次一致转换与发布通过，ZIP 为 35,467 字节，实际摘要与回执一致。首轮裁剪字体缺字、H5 样例漏传工程 ID 属夹具问题，更正后通过。
+- **AI**：参考视频骨骼动作生成、预览和手动导入成功，导入资源 `r18`、场景对象 `s72`。视频建模任务已受理，但云端在 `recognizing_subject` 阶段返回 `GENERATION_FAILED: 视频主体识别未返回有效主体图`，未进入主体确认或导入。AR motion 在提交前遇到 `AR_VIDEO_MANAGER_CLOSED`，未取得云端任务 ID。`project_plan` 读取与 `agame_production` 工作区读取成功，写入和游戏制作未测。
+- **工程与焦点**：关闭的一次性工程改名未通过：原调用的 prepare 返回 undefined，同 ID 状态为 not_found，目录和 manifest 未变；单对象参数探针超时后也未改动工程，临时插件改动已恢复。Windows 工具目录已移除 `project_rename`，发现、搜索和调用拒绝已真机确认。交互会话中观察到 Windows Terminal、编辑器、MindCenter 的前台变化；修复后不再把焦点已经转到非编辑器时的旧 `WINDOWS_FOREGROUND_DENIED` 当作最终错误，**不能据此声称已恢复到原 Windows Terminal**。关窗改为核对明确目标并有界重查；独立工程按 instance_id 和 project_path 两种方式打开后立即关闭均成功，`discarded_changes=false`，旁边原工程的未保存修改保留。
+- **安装文件核查**：Windows 安装目录的 `app.asar`（12,695,187 字节，SHA-256 `a67834756c6f27ddefe128399d5aa4b0552d417519b59a937fac59273a857365`）和 `bundle.jsc`（91,963,424 字节，SHA-256 `d7eb987d543f85a17443631604ff5675a28db83486731d442bda2674ee6483a3`）已取回且两端摘要一致。核心业务在编译字节码中；可见改名协调器、脚本挂载、AR 管理器符号，但没有可用的业务 TypeScript 源码或源码映射，不能据符号推断参数签名与事务语义。
 
 2026-12-02 至 12-03 在无影 Windows Server 2025 Datacenter x64、8 CPU、16 GB、无独立 GPU 上，实测官方像塑 9.9.1 和 Windows 原生 Node.js 24.21.0。以下旧版记录不代表 10.0.0 业务流程通过；复杂效果帧率、手机扫码播放未测。
 
@@ -134,8 +162,8 @@ npm test
 npm run check:package -- "$env:TEMP\xs-package-artifacts"
 ```
 
-- `npm test` 不打开真实编辑器。状态、用户数据、安装布局隔离；Mac 跳过真正的 PowerShell/user32 测试，Windows 跳过真正的 sips 测试，不隐藏业务工具。
-- `test/fixtures/mac-10.0.0-contract.json` 来自 Mac 的像塑 10.0.0 实现实际运行目录：130 个扩展工具的输入 schema/注解、129 个插件方法。比较的是独立基线，不是候选代码与自身比较；官方动态工具仍由官方服务发现和透传。
+- `npm test` 不打开真实编辑器。状态、用户数据、安装布局隔离；Mac 跳过真正的 PowerShell/user32 测试，Windows 跳过真正的 sips 测试。Windows 工具发现和调用层隐藏 `project_rename`，`ext_status.unsupported_tools` 明示该差异。
+- `test/fixtures/mac-10.0.0-contract.json` 来自 Mac 的像塑 10.0.0 实现实际运行目录：130 个扩展工具的输入 schema/注解、129 个插件方法。Mac 按独立基线逐项比较，Windows 除去不支持的改名工具后比较；官方动态工具仍由官方服务发现和透传。
 - `check:package` 验证真实 npm tarball、全新安装、stdio 握手、两种工具目录模式、PNG，以及实际 npm 0.9.0 升级、防降级、强制重装。删除 npx 缓存后检查稳定插件自己的 ZIP/图片尺寸依赖。需联网，不改真实编辑器配置。
 - CI 配置覆盖 Linux、Mac、Windows，保留包验收。**配置存在不等于远程 CI 已运行。**
 - 新增/修改断言需要负向验证：内存注入生产故障，先证明故障分支确实执行，再确认测试变红，最后重跑正向回归，不改坏真实插件。
@@ -150,7 +178,7 @@ npm run check:package -- "$env:TEMP\xs-package-artifacts"
 | --- | --- |
 | 进程、窗口、焦点 | 冷启动出现空闲插件窗口后能开本地工程；已有窗口能开第二个工程；新建、保存、关闭、窗口数量限制正确。前台属于其他应用或用户中途切应用时能归还焦点；系统拒绝激活时明确返回 focus_error。 |
 | 官方 MCP、场景 | 工具可发现；project_path、instance_id、默认单窗口选目标正确；读取、DSL 编辑、参数更新、保存不串窗口。Windows 路径别名不绕过已打开工程保护。 |
-| 工程改名、受管场景 | 关闭工程副本执行 inspect/rename，核对目录、名称、回执、重试；打开工程拒绝改名。受管创建/编辑/删除有效，显式 GUID 不串对象。 |
+| 受管场景 | 受管创建/编辑/删除有效，显式 GUID 不串对象。Windows 10.0.0 不暴露原生改名事务工具。 |
 | 布局 | managed_scene 布局快照读到原生坐标；用预先摆好的界内/越界对象验证诊断，确认只读、不改场景。 |
 | 编译 | compile_check 分别编译 TypeScript、材质、VFX：正确输入成功；注入实际编译错误后失败并有原生诊断；修复后重新成功。 |
 | 自动试玩 | playthrough_test 的触摸、拖动、音频、动作、截图、日志可用；显式日志/JSON/帧差断言成立时通过，故意改错时失败；结束、超时、切工程后状态恢复正确。 |

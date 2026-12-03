@@ -189,6 +189,117 @@ test('close targets the window by instance id and waits for it to exit', async (
   assert.equal(windows.has(100), false);
 });
 
+test('close retries a transient status miss before closing only the requested window', async () => {
+  const { d, windows, calls } = world();
+  windows.set(200, '/other');
+  const target = windows.get(100);
+  const call = d.callPlugin;
+  let injected = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 100 && injected++ === 0) throw Error('temporary status miss');
+    return call(method, params, opts);
+  };
+  let result, error;
+  try { result = await new Projects(d).close({ project_path: target }); } catch (e) { error = e; }
+  assert.ok(injected > 0, 'the target status failure was injected');
+  assert.equal(injected, 2, 'the target status was retried');
+  assert.ifError(error);
+  assert.equal(result.pid, 100);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 1);
+  assert.equal(windows.has(100), false);
+  assert.equal(windows.get(200), '/other');
+});
+
+test('close retries when the target window briefly reports no project path', async () => {
+  const { d, windows, calls } = world();
+  const target = windows.get(100);
+  const call = d.callPlugin;
+  let reads = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 100 && reads++ === 0) return { projectPath: null };
+    return call(method, params, opts);
+  };
+  let result, error;
+  try { result = await new Projects(d).close({ project_path: target }); } catch (e) { error = e; }
+  assert.ok(reads > 0, 'the missing path was injected');
+  assert.equal(reads, 2, 'the target path was re-read');
+  assert.ifError(error);
+  assert.equal(result.pid, 100);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 1);
+});
+
+for (const targetKind of ['project_path', 'instance_id']) test(`close with explicit ${targetKind} ignores a failed status from an unrelated window`, async () => {
+  const { d, windows, calls } = world();
+  windows.set(200, '/other');
+  const call = d.callPlugin;
+  let unrelatedReads = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 200) { unrelatedReads++; throw Error('unrelated status offline'); }
+    return call(method, params, opts);
+  };
+  await assert.rejects(d.callPlugin('status', {}, { pid: 200 }), /unrelated status offline/);
+  assert.equal(unrelatedReads, 1, 'the unrelated status failure was injected');
+  unrelatedReads = 0;
+  let result, error;
+  try { result = await new Projects(d).close(targetKind === 'project_path' ? { project_path: windows.get(100) } : { instance_id: '1' }); } catch (e) { error = e; }
+  assert.ifError(error);
+  assert.equal(result.pid, 100);
+  assert.equal(unrelatedReads, targetKind === 'instance_id' ? 0 : 1, 'an explicit instance skips unrelated status; an explicit path tolerates it');
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 1);
+  assert.equal(windows.get(200), '/other');
+});
+
+test('close rejects a target whose plugin status shows a different project', async () => {
+  const { d, windows, calls } = world();
+  const call = d.callPlugin;
+  let mismatches = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 100) { mismatches++; return { projectPath: '/different' }; }
+    return call(method, params, opts);
+  };
+  let error;
+  try { await new Projects(d).close({ instance_id: '1' }); } catch (e) { error = e; }
+  assert.ok(mismatches > 0, 'the wrong target path was injected');
+  assert.match(error?.message || '', /WINDOW_TARGET_MISMATCH/);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 0);
+  assert.equal(windows.has(100), true);
+});
+
+test('close reports persistent status failure and never closes an unverified window', async () => {
+  const { d, windows, calls } = world();
+  const call = d.callPlugin;
+  let failures = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status') { failures++; throw Error('status offline'); }
+    return call(method, params, opts);
+  };
+  let error;
+  try { await new Projects(d).close({ instance_id: '1' }); } catch (e) { error = e; }
+  assert.ok(failures > 0, 'the status failure was injected');
+  assert.ok(failures > 1, 'the status failure was retried');
+  assert.match(error?.message || '', /WINDOW_STATUS_UNAVAILABLE.*100.*status offline/);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 0);
+  assert.equal(windows.has(100), true);
+});
+
+test('close without a target does not choose one window while another status is unreadable', async () => {
+  const { d, windows, calls } = world();
+  windows.set(200, '/other');
+  const call = d.callPlugin;
+  let injected = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 200 && injected++ === 0) throw Error('temporary status miss');
+    return call(method, params, opts);
+  };
+  let error;
+  try { await new Projects(d).close({}); } catch (e) { error = e; }
+  assert.ok(injected > 0, 'the second window status failure was injected');
+  assert.equal(injected, 2, 'the second window status was retried');
+  assert.match(error?.message || '', /AMBIGUOUS_INSTANCE: 2 windows/);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 0);
+  assert.deepEqual([...windows.keys()], [100, 200]);
+});
+
 test('after a close the focus is watched until the idle window started in its place is up', async () => {
   const { d, windows, calls } = world();
   const written = [];
@@ -385,6 +496,29 @@ test('a persistent Windows foreground denial stays visible in the result', async
   d.activateApp = async () => { throw Error('WINDOWS_FOREGROUND_DENIED: persistent refusal'); };
   const out = await new Projects(d).open({ path: project() });
   assert.equal(out.background.focus_error, 'FOCUS_NOT_RETURNED: WINDOWS_FOREGROUND_DENIED: persistent refusal');
+});
+
+test('a Windows foreground denial is cleared after another app becomes the foreground', async () => {
+  const terminal = { pid: 1, bundle_id: 'terminal' };
+  const mind = { pid: 2, bundle_id: 'mindcenter' };
+  const { d } = world({ owner: terminal });
+  const call = d.callPlugin;
+  let front = terminal, denials = 0, mindSeen = 0;
+  d.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 1)));
+  d.frontApp = async () => { if (front === mind) mindSeen++; return front; };
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'project_launch') front = EDITOR;
+    return call(method, params, opts);
+  };
+  d.activateApp = async () => {
+    denials++;
+    front = mind;
+    throw Error('WINDOWS_FOREGROUND_DENIED: simulated refusal');
+  };
+  const out = await new Projects(d).open({ path: project() });
+  assert.equal(denials, 1, 'the foreground activation actually failed');
+  assert.ok(mindSeen > 0, 'the watcher observed the new non-editor foreground');
+  assert.deepEqual(out.background, { minimized: true, focus_kept_on: 'mindcenter' });
 });
 
 test('an open with no editor window marks the project before starting 像塑', async () => {

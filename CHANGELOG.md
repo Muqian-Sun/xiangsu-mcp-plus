@@ -1,11 +1,18 @@
 # 更新记录
 
-## 未发布（像塑 10.0.0，2026-12-03）
+## 0.11.0（2026-12-04）
 
 - Windows 同步 Mac 10.0.0 能力契约，保留原生路径、进程、窗口、媒体和安装适配。
 - AI 3D 改用官方 `dyeh_ai_assets_tools` 的 `model_3d` / `skeletal_animation`；移除旧 `ai3d` 工具、RPC 与旧工作流参数。
 - `editor_capabilities` 新增建模、骨骼动画能力查询与预设动作目录/详情，保留实时文字动作开关；目录缺少分页信息时明确提示。
 - 能力地图、工具检索与文档补充 `project_plan`、`agame_production` 和新版录屏协议。
+- Windows H5 编译子进程自动优先使用已安装的 Chrome/Edge，并启用 Python UTF-8 模式；修复无影机器上 HyperFrames 检查等待浏览器下载、以及 GBK 解码线程异常。
+- Windows 原生音频回归的默认 FFmpeg 目录改为复用编辑器资源解析，保留显式测试目录覆盖。
+- Windows 关窗按明确实例或工程路径核对目标，短暂读取失败有界重试；焦点已转到非编辑器时不再报告过期的前台激活拒绝。
+- Windows 10.0.0 暂不暴露无法完成原生 prepare 事务的 `project_rename`；Mac 工具契约保持原样。
+- 统一 macOS / Windows 的 npm 安装、客户端配置与升级入口，要求预先安装 Node.js 24+，按运行系统自动识别像塑路径和插件目录。
+- 图片 AI 超分可能返回伪装为 PNG 扩展名的 JPEG；保存前按实际字节识别并转换为真正 PNG。
+- Windows VFX 生成和预览已验证；导入可能只写入部分资源且无法确认场景应用，入口按平台限制，详情见 Windows 文档。
 
 ## 0.10.1（2026-12-02）
 

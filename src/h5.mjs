@@ -14,6 +14,22 @@ const run = (file, args, options) => execute(file, args, { windowsHide: true, ..
 
 const skillsRoot = () => builtin('McpTool', 'resources', 'skills');
 
+export function h5PythonEnvironment(env = process.env, platform = process.platform, exists = fs.existsSync) {
+  if (platform !== 'win32') return undefined;
+  const result = { ...env, PYTHONUTF8: '1' };
+  if (result.HYPERFRAMES_BROWSER_PATH) return result;
+  const candidates = [
+    [env.ProgramFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'],
+    [env['ProgramFiles(x86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'],
+    [env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'],
+    [env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'],
+    [env.ProgramFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'],
+  ];
+  const browser = candidates.filter(([root]) => root).map((parts) => path.join(...parts)).find(exists);
+  if (browser) result.HYPERFRAMES_BROWSER_PATH = browser;
+  return result;
+}
+
 function mustExist(p, code) {
   if (!fs.existsSync(p)) throw Error(`${code}: ${p}`);
   return p;
@@ -34,7 +50,11 @@ async function nodeScript(cwd, script, args, { exec = run } = {}) {
 
 async function pythonScript(cwd, script, args, { exec = run } = {}) {
   try {
-    const { stdout, stderr } = await exec(process.env.XIANGSU_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [script, ...args], { cwd, maxBuffer: 32 * 1024 * 1024 });
+    const { stdout, stderr } = await exec(process.env.XIANGSU_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [script, ...args], {
+      cwd,
+      maxBuffer: 32 * 1024 * 1024,
+      env: h5PythonEnvironment(),
+    });
     return { stdout: String(stdout || ''), stderr: String(stderr || '') };
   } catch (e) {
     throw Error(`H5_PYTHON_FAILED(${path.basename(script)}): ${String(e.stderr || e.stdout || e.message).trim().slice(0, 2000)}`);

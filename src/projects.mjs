@@ -47,13 +47,13 @@ export class Projects {
   }
 
   // Live plugin windows with the project each one shows.
-  async windows() {
+  async windows({ onError } = {}) {
     const rows = [];
     for (const s of this.d.listInstances()) {
       try {
         const st = await this.d.callPlugin('status', {}, { pid: s.pid, timeoutMs: 5000 });
         rows.push({ pid: s.pid, project_path: st.projectPath || null });
-      } catch (_) {}
+      } catch (e) { onError?.(s.pid, e); }
     }
     return rows;
   }
@@ -153,7 +153,11 @@ export class Projects {
             state.error = e;
             if (!String(e.message).startsWith('WINDOWS_FOREGROUND_DENIED')) throw e;
           }
-        } else if (front) state.owner = front;
+        } else if (front) {
+          state.owner = front;
+          // A later non-editor foreground makes an earlier Windows activation denial stale.
+          if (state.error && String(state.error.message).startsWith('WINDOWS_FOREGROUND_DENIED')) state.error = null;
+        }
         await this.d.sleep(FOCUS_POLL_MS);
       }
     })().catch((e) => {
@@ -268,8 +272,41 @@ export class Projects {
   // holding it up, until that process's plugin is up or for d.idleSpawnMs; spawnWatch is that watch.
   async close(args) {
     const projectPath = await this.resolveProjectPath(args);
-    const windows = await this.windows();
-    const hits = projectPath ? windows.filter((w) => samePath(w.project_path, projectPath)) : windows;
+    const locate = async () => {
+      if (projectPath && args.instance_id !== undefined) {
+        let instances;
+        try { instances = await this.officialInstances(); }
+        catch (error) { return { windows: [], hits: [], errors: [{ pid: 'official', error }] }; }
+        const matches = instances.filter((i) => String(i.instance_id) === String(args.instance_id));
+        if (matches.length !== 1) return { windows: matches, hits: matches, errors: [] };
+        const target = matches[0];
+        if (!samePath(target.project_path, projectPath)) throw Error(`WINDOW_TARGET_MISMATCH: official instance ${target.instance_id} now shows ${target.project_path}`);
+        if (!this.d.listInstances().some((s) => s.pid === target.pid)) return { windows: [], hits: [], errors: [] };
+        let status;
+        try { status = await this.d.callPlugin('status', {}, { pid: target.pid, timeoutMs: 5000 }); }
+        catch (error) { return { windows: [], hits: [], errors: [{ pid: target.pid, error }] }; }
+        if (!status.projectPath) return { windows: [], hits: [], errors: [] };
+        if (!samePath(status.projectPath, projectPath)) throw Error(`WINDOW_TARGET_MISMATCH: pid ${target.pid} now shows ${status.projectPath}`);
+        const hit = { pid: target.pid, project_path: status.projectPath };
+        return { windows: [hit], hits: [hit], errors: [] };
+      }
+      const errors = [];
+      const windows = await this.windows({ onError: (pid, error) => errors.push({ pid, error }) });
+      const hits = projectPath ? windows.filter((w) => samePath(w.project_path, projectPath)) : windows;
+      // An explicit path has a verified target even when another window's status is temporarily unreadable.
+      return { windows, errors: projectPath && hits.length ? [] : errors, hits };
+    };
+    let found = await locate();
+    if (found.errors.length || found.hits.length === 0) {
+      // Picked 2 s cap: a live Windows 10.0.0 open→close missed one bridge status read,
+      // while a retry found the same window. Persistent misses remain explicit failures.
+      await waitFor(async () => {
+        found = await locate();
+        return !found.errors.length && found.hits.length ? found : null;
+      }, { timeoutMs: 2000, intervalMs: 200, sleep: this.d.sleep });
+    }
+    if (found.errors.length) throw Error(`WINDOW_STATUS_UNAVAILABLE: ${found.errors.map(({ pid, error }) => `${pid}: ${error.message}`).join(' | ')}`);
+    const { windows, hits } = found;
     if (hits.length !== 1) throw Error(projectPath ? `NO_UNIQUE_WINDOW for ${projectPath}: ${hits.length} matches` : `AMBIGUOUS_INSTANCE: ${windows.length} windows; pass project_path or instance_id`);
     const { pid } = hits[0];
     const owner = await this.d.frontApp();

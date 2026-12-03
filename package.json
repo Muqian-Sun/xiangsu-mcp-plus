@@ -1,6 +1,6 @@
 {
   "name": "@muqian/xiangsu-mcp-plus",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "mcpName": "io.github.Muqian-Sun/xiangsu-mcp-plus",
   "type": "module",
   "description": "Unofficial macOS and Windows MCP for Douyin AR (像塑): official MCP proxy, AI capabilities and generation, live parameters, managed scenes, compilation checks, deterministic playtesting, assets, audio and delivery. Adapted to editor 10.0.0. For learning and personal creation only.",
@@ -59,6 +59,7 @@
     "access": "public"
   },
   "devDependencies": {
+    "acorn": "^8.19.0",
     "jsdom": "^31.0.0"
   }
 }
