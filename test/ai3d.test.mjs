@@ -28,7 +28,7 @@ function setup(opts = {}) {
   const folder = path.join(root, 'AIGen3D');
   const app = path.join(root, 'app');
   file(app, 'BuiltinResource/AssetLibrary/3d_gen_preset_model_whole.fbx');
-  const calls = { submit: [], upload: [], space: [], history: [], query: [], cancel: [], exec: [], download: [], imported: [], segQuery: [] };
+  const calls = { submit: [], upload: [], space: [], history: [], query: [], cancel: [], exec: [], download: [], imported: [], segQuery: [], video: [] };
   const running = opts.running ?? 0;
   const meta = { valid: true, width: 720, height: 1280, duration: 3483000, size: 0.85, ...opts.meta };
   const results = opts.results || {};
@@ -128,7 +128,8 @@ function setup(opts = {}) {
         static getInstance() {
           return new this();
         }
-        checkIsValidVideoFile() {
+        checkIsValidVideoFile(file, absolute) {
+          calls.video.push([file, absolute]);
           return meta;
         }
         getFirstNonBlackFrame(video, out) {
@@ -174,20 +175,43 @@ function setup(opts = {}) {
   };
   const lib = new Library(mod);
   lib.ai3dPollMs = 1;
-  lib.ai3dExec = (cmd, args) => {
-    calls.exec.push([cmd, ...args]);
-    if (cmd === 'sips') return `  pixelWidth: ${opts.image?.width ?? 1024}\n  pixelHeight: ${opts.image?.height ?? 1024}\n`;
-    if (cmd === 'zip') fs.writeFileSync(args[2], 'zip');
-    if (cmd === 'ditto') {
-      const dir = args[3];
+  lib.ai3dImageSize = () => ({width:opts.image?.width ?? 1024,height:opts.image?.height ?? 1024});
+  lib.ai3dArchive = {
+    writeArchive(directory, zip, options) {
+      calls.exec.push(['write', directory, zip, options.files]);
+      fs.writeFileSync(zip, 'zip');
+    },
+    extractArchive(zip, dir) {
+      calls.exec.push(['extract', zip, dir]);
       for (const f of opts.unzipped || ['mesh.glb', 'preview.png', 'preview.mp4']) file(dir, f);
-    }
-    return '';
+    },
   };
   return { lib, calls, modules, root, folder, app, sceneObjects };
 }
 
 const finished = { status: 2, outputNodeList: [{ objectInfoList: [{ url: 'https://cdn/result.zip' }] }] };
+
+test('ai3d absolute video probes do not prepend the resource root', () => {
+  const { lib, calls, root } = setup();
+  const shipped = file(root, 'BuiltinResource/preview/body.mp4');
+  const user = file(root, 'body.mp4');
+  lib.ai3dCheckVideo(shipped, 'animation');
+  lib.ai3dCheckVideo(user, 'gs');
+  assert.deepEqual(calls.video, [[shipped, true], [user, true]]);
+});
+
+test('ai3d failed query and history preserve the top-level cloud message and code', async () => {
+  const record = { taskId: 'busy', status: 3, outputNodeList: null, message: 'AI正忙，请稍后再试', errorCode: 803102500 };
+  const { lib, calls } = setup({ records: [record], results: { busy: record } });
+  const queried = await lib.ai3dTask({ task_id: 'busy' });
+  const listed = (await lib.ai3dTasks({ kind: 'image' })).items[0];
+  assert.deepEqual(calls.query, ['busy']);
+  assert.equal(calls.history.length, 1);
+  for (const value of [queried, listed]) {
+    assert.equal(value.failure, record.message);
+    assert.equal(value.failure_code, 803102500);
+  }
+});
 
 test('ai3d_image_submit uploads the image and sends the request the panel sends', async () => {
   const { lib, calls, root } = setup();
@@ -252,8 +276,8 @@ test('ai3d_animation_submit with a preset model uploads cover, zipped model and 
     ['model.zip', 0, true],
   ]);
   assert.deepEqual(calls.space, [{ name: 'dance.mp4', fileType: 2 }]);
-  const zip = calls.exec.find((c) => c[0] === 'zip');
-  assert.deepEqual([zip.slice(0, 3), zip[4]], [['zip', '-j', '-q'], path.join(app, './BuiltinResource/AssetLibrary/3d_gen_preset_model_whole.fbx')]);
+  const zip = calls.exec.find((c) => c[0] === 'write');
+  assert.deepEqual([zip[1], zip[3]], [path.join(app, 'BuiltinResource/AssetLibrary'), ['3d_gen_preset_model_whole.fbx']]);
   const req = calls.submit[0];
   assert.deepEqual([req.scene, req.needRecord, req.inputNodeList[0].source, req.inputNodeList[0].uriList], [SCENE.Animation, true, `loki_material://${ID.Animation}`, undefined]);
   assert.deepEqual(JSON.parse(req.inputNodeList[0].params), {
@@ -386,7 +410,7 @@ test('ai3d_import downloads, unzips and imports a 3D model the way 「导入素�
   const { lib, calls, folder } = setup({ results: { m1: finished } });
   const out = await lib.ai3dImport({ task_id: 'm1', kind: 'image' });
   assert.deepEqual(calls.download, [{ url: 'https://cdn/result.zip', dest: path.join(folder, 'm1.zip'), timeout: 30000 }]);
-  assert.deepEqual(calls.exec.find((c) => c[0] === 'ditto'), ['ditto', '-x', '-k', path.join(folder, 'm1.zip'), path.join(folder, 'm1')]);
+  assert.deepEqual(calls.exec.find((c) => c[0] === 'extract'), ['extract', path.join(folder, 'm1.zip'), path.join(folder, 'm1')]);
   const copy = path.join(folder, 'm1', '图生 3D 模型.glb');
   assert.deepEqual(calls.imported, [{ files: [copy], rest: [false, undefined, true, { enablePopupWindow: false }], existed: [true] }]);
   assert.equal(fs.existsSync(copy), false, 'the import copy is removed, as in the editor');
@@ -397,7 +421,7 @@ test('ai3d_import downloads, unzips and imports a 3D model the way 「导入素�
   // A second import reuses the downloaded result.
   await lib.ai3dImport({ task_id: 'm1', kind: 'image' });
   assert.equal(calls.download.length, 1);
-  assert.equal(calls.exec.filter((c) => c[0] === 'ditto').length, 1);
+  assert.equal(calls.exec.filter((c) => c[0] === 'extract').length, 1);
 });
 
 test('ai3d_import tags the asset and sizes the objects like the editor', async () => {

@@ -819,8 +819,8 @@ function focusWatch() {
     log,
     steal: () => (front = { pid: 100, bundle_id: 'com.ies.dyeh.orionkit' }),
     frontApp: async () => front,
-    activateApp: async (bundle) => {
-      log.push(`activate ${bundle}`);
+    activateApp: async (app) => {
+      log.push(`activate ${app.bundle_id}`);
       front = owner;
     },
   };

@@ -327,8 +327,10 @@ const REQUIRED = {
     package_export_package: [...PROJECT, [M.ef, 'Resource.AssetPackageManager.instance.exportAsPrefabsPkg']],
   },
   templatesTimeline: {
+    builtin_resources: [[M.globalConfig, 'url']],
     text_list: [],
     text_apply: [...EDITING_SCENE, [M.orionui, 'ExtensionManager.host.getAPI'], [M.ef, 'Extension.MenuConfig.MenuConfigAPIKey'], [M.hierarchy, 'addEntityIntoHierarchy']],
+    timeline_api: [[M.globalConfig, 'url']],
     timeline_inspect: [[M.ef, 'Project.getCurrent']],
     timeline_set_tracks: [[M.ef, 'Project.getCurrent']],
     timeline_import_beats: [[M.ef, 'Project.getCurrent']],

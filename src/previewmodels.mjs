@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ffmpeg as runFfmpeg, streamTypes as probeStreams } from './editorres.mjs';
+import shared from './platform/shared.mjs';
 
 const STATE_ROOT = process.env.XIANGSU_MCP_PLUS_STATE || path.join(os.homedir(), '.xiangsu-mcp-plus');
-export const previewRoot = () => process.env.XIANGSU_PREVIEW_ROOT ?? path.join(os.homedir(), 'Library/Application Support/DouyinAR/Shared/Resources/PreviewResource');
+export const previewRoot = () => process.env.XIANGSU_PREVIEW_ROOT ?? path.join(shared.userDataRoot(), 'Shared', 'Resources', 'PreviewResource');
 const CONFIG = 'PreviewResources.json';
 
 // Measured on the built-in and earlier added model files: 720×1280 h264 at 30000/1001 fps with a silent

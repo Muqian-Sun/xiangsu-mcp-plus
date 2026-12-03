@@ -376,7 +376,7 @@ test('outline lists project files without the Library cache', () => {
   // Only what studying a work reads is listed; everything else is counted.
   assert.deepEqual(
     o.key_files.map((f) => f.path),
-    ['Assets/main.scene', 'effect.dyehpj', 'Graph/ScriptTemplate/OnStart/CGOnStart.js'].sort((a, b) => a.localeCompare(b)),
+    [path.join('Assets', 'main.scene'), 'effect.dyehpj', path.join('Graph', 'ScriptTemplate', 'OnStart', 'CGOnStart.js')].sort((a, b) => a.localeCompare(b)),
   );
   assert.equal(o.file_count, 5);
   assert.deepEqual(o.by_extension, { '.txt': 1, '.scene': 1, '.dyehpj': 1, '.js': 2 });
@@ -491,8 +491,9 @@ function worksWorld({ open = null } = {}) {
 }
 
 test('editorRoot claims the guid folder only in the editor layout', () => {
-  assert.equal(editorRoot('/x/CreatedFromTemplate/g1/未命名'), '/x/CreatedFromTemplate/g1');
-  assert.equal(editorRoot('/x/elsewhere/g1/未命名'), '/x/elsewhere/g1/未命名');
+  const root = tmpdir('xs-editor-layout-');
+  assert.equal(editorRoot(path.join(root, 'CreatedFromTemplate', 'g1', '未命名')), path.join(root, 'CreatedFromTemplate', 'g1'));
+  assert.equal(editorRoot(path.join(root, 'elsewhere', 'g1', '未命名')), path.join(root, 'elsewhere', 'g1', '未命名'));
 });
 
 test('the download registry deletes recorded downloads only, keeping open ones and honouring age', () => {
@@ -557,17 +558,19 @@ test('a dest taken by someone else during the download is left alone and never r
   assert.equal(fs.existsSync(dl.guid), false);
 });
 
-test('copyProject removes a half-written copy it created', () => {
+test('copyProject removes a half-written copy it created', t => {
   const root = fakeProject();
-  const locked = path.join(root, 'Assets', 'locked.bin');
-  fs.writeFileSync(locked, 'x');
-  fs.chmodSync(locked, 0o000);
   const dest = path.join(tmpdir('xs-dest-'), 'ref');
-  try {
-    assert.throws(() => copyProject(root, dest), /EACCES/);
-  } finally {
-    fs.chmodSync(locked, 0o600);
-  }
+  // Windows chmod does not provide Unix read-denial semantics. Fail after a real partial write
+  // instead, so cleanup is exercised on both platforms (and when tests run as root on Linux).
+  t.mock.method(fs, 'cpSync', (_from, to) => {
+    fs.mkdirSync(to);
+    const partial = path.join(to, 'partial.bin');
+    fs.writeFileSync(partial, 'partial copy');
+    assert.equal(fs.readFileSync(partial, 'utf8'), 'partial copy', 'partial-copy injection took effect');
+    throw Object.assign(Error('EACCES: injected copy failure'), { code: 'EACCES' });
+  });
+  assert.throws(() => copyProject(root, dest), /EACCES/);
   assert.equal(fs.existsSync(dest), false);
 });
 

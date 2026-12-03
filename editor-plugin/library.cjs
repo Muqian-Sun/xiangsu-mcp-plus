@@ -5,10 +5,10 @@ const fs = require('fs');
 const path = require('path');
 
 const FEATURE_DIR = path.join(__dirname, 'features');
-const FEATURE_FILES = fs
+const FEATURE_FILES = [path.join(__dirname, 'platform.cjs'), ...fs
   .readdirSync(FEATURE_DIR)
   .filter((f) => f.endsWith('.cjs'))
-  .map((f) => path.join(FEATURE_DIR, f));
+  .map((f) => path.join(FEATURE_DIR, f))];
 for (const f of FEATURE_FILES) delete require.cache[f];
 
 const common = require('./features/common.cjs');

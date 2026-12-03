@@ -9,21 +9,22 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { M, STATE_ROOT } = require('./common.cjs');
+const { pathIdentity } = require('../platform.cjs');
 
 // The MCP server marks a project before asking for its window and removes the mark once the window is
 // up; expires_at covers a server that exits in between. A new project has no path before it opens,
 // so it is marked under NEW_PROJECT and recognised by its ProjectCreatedTmp folder.
 const MARK_DIR = path.join(STATE_ROOT, 'quiet-open');
 const NEW_PROJECT = 'createNew';
-const NEW_PROJECT_DIR = `${path.sep}ProjectCreatedTmp${path.sep}`;
+const isTempProject = (p) => p.replace(/\\/g, '/').includes('/ProjectCreatedTmp/');
 
 function quietMarkFile(key) {
   let real = key;
   if (key !== NEW_PROJECT) {
     try {
-      real = fs.realpathSync(key);
+      real = pathIdentity(fs.realpathSync(key));
     } catch (_) {
-      real = path.resolve(key);
+      real = pathIdentity(key);
     }
   }
   return path.join(MARK_DIR, `${crypto.createHash('sha1').update(real).digest('hex')}.json`);
@@ -55,7 +56,7 @@ const methods = {
   quietMarked() {
     const project = this.mod(M.ef).ProjectManager.getInstance().getActiveProject();
     if (!project || !project.path) return false;
-    return markValid(project.path) || (project.path.includes(NEW_PROJECT_DIR) && markValid(NEW_PROJECT));
+    return markValid(project.path) || (isTempProject(project.path) && markValid(NEW_PROJECT));
   },
 
   // Windows stay off screen while a tool call opens one, and in a window process holding a project the MCP server opened for as long as its edit window is not

@@ -28,11 +28,14 @@
   "scripts": {
     "install-plugin": "node scripts/install.mjs",
     "test": "node --test test/*.test.mjs",
-    "check:package": "node scripts/check-package.mjs"
+    "check:package": "node scripts/check-package.mjs",
+    "check:windows": "node scripts/check-windows.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@napi-rs/canvas": "^1.1.1",
+    "adm-zip": "^0.6.1",
+    "image-size": "^2.2.0",
     "pngjs": "^7.0.0",
     "qrcode": "^1.5.4",
     "undici": "^7.30.2",

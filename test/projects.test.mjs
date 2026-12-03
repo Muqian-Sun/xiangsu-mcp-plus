@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { Projects, activateApp, frontApp, openWithApp } from '../src/projects.mjs';
+import { Projects } from '../src/projects.mjs';
+import { activateApp, frontApp, openWithApp } from '../src/platform/macos.mjs';
 
 const { quietMarkFile, QUIET_NEW_PROJECT } = createRequire(import.meta.url)('../editor-plugin/library.cjs');
 
@@ -39,6 +40,7 @@ function world({ owner = { pid: 1, bundle_id: 'com.todesktop.cursor' }, shown = 
     },
   };
   const d = {
+    platform: 'darwin',
     official,
     sleep: async () => {},
     openTimeoutMs: 50,
@@ -58,8 +60,8 @@ function world({ owner = { pid: 1, bundle_id: 'com.todesktop.cursor' }, shown = 
       calls.push(['front']);
       return front;
     },
-    activateApp: async (bundle) => {
-      calls.push(['activate', bundle]);
+    activateApp: async (app) => {
+      calls.push(['activate', app.bundle_id]);
       front = owner;
     },
     callPlugin: async (method, params, opts) => {
@@ -334,9 +336,9 @@ test('an open hands the focus to the app the user switched to while it opened', 
     if (reads <= fronts.length) front = fronts[reads - 1];
     return front;
   };
-  d.activateApp = async (bundle) => {
-    calls.push(['activate', bundle]);
-    front = fronts.find((f) => f.bundle_id === bundle);
+  d.activateApp = async (app) => {
+    calls.push(['activate', app.bundle_id]);
+    front = fronts.find((f) => f.bundle_id === app.bundle_id);
   };
   const out = await new Projects(d).open({ path: project() });
   assert.deepEqual(calls.filter((c) => c[0] === 'activate'), [['activate', 'com.tencent.WeWorkMac']]);
@@ -361,6 +363,28 @@ test('an open reports a focus watch that broke, with the window open minimized',
   const out = await new Projects(d).open({ path: project() });
   assert.equal(out.background.minimized, true);
   assert.equal(out.background.focus_error, 'FOCUS_NOT_RETURNED: lsappinfo gone');
+});
+
+test('a transient Windows foreground denial keeps watching until the original app is restored', async () => {
+  const { d } = world();
+  const activate = d.activateApp;
+  let attempts = 0;
+  d.activateApp = async (app) => {
+    if (++attempts === 1) throw Error('WINDOWS_FOREGROUND_DENIED: simulated refusal');
+    return activate(app);
+  };
+  const out = await new Projects(d).open({ path: project() });
+  assert.deepEqual({ attempts, background: out.background }, {
+    attempts: 2,
+    background: { minimized: true, focus_kept_on: 'com.todesktop.cursor' },
+  });
+});
+
+test('a persistent Windows foreground denial stays visible in the result', async () => {
+  const { d } = world();
+  d.activateApp = async () => { throw Error('WINDOWS_FOREGROUND_DENIED: persistent refusal'); };
+  const out = await new Projects(d).open({ path: project() });
+  assert.equal(out.background.focus_error, 'FOCUS_NOT_RETURNED: WINDOWS_FOREGROUND_DENIED: persistent refusal');
 });
 
 test('an open with no editor window marks the project before starting 像塑', async () => {
@@ -404,7 +428,7 @@ test('像塑 is started through LaunchServices without coming to the front, and 
   const seen = [];
   const exec = async (cmd, args) => seen.push([cmd, ...args]);
   await openWithApp('/p/effect.dyehpj', exec);
-  await activateApp('com.todesktop.cursor', exec);
+  await activateApp({ bundle_id: 'com.todesktop.cursor' }, exec);
   assert.deepEqual(seen, [
     ['open', '-g', '-b', 'com.ies.dyeh', '/p/effect.dyehpj'],
     ['open', '-b', 'com.todesktop.cursor'],
@@ -424,4 +448,30 @@ test('ensureFreeWindow refuses when both windows are taken and lists them', asyn
   await new Projects(d).ensureFreeWindow();
   windows.set(200, '/proj/B');
   await assert.rejects(new Projects(d).ensureFreeWindow(), /WINDOW_LIMIT: all 2 project windows .*in use \(100 .*S16 \| 200 \/proj\/B\)/);
+});
+
+test('Windows cold open starts the editor then launches through its idle plugin window', async () => {
+  const owner = { pid: 1, hwnd: '101', exe_path: 'C:\\Tools\\client.exe' };
+  const { d, windows, calls, marks } = world({ owner });
+  d.platform = 'win32'; windows.clear();
+  d.openWithApp = async file => { calls.push(['windows-start', file]); windows.set(700, null); };
+  const dir = project(), result = await new Projects(d).open({ path: dir });
+  assert.equal(result.pid, 200);
+  assert.equal(result.instance_id, '2');
+  assert.equal(result.background.minimized, true);
+  assert.equal(result.background.focus_kept_on, owner.exe_path);
+  assert.deepEqual(calls.find(c => c[0] === 'windows-start'), ['windows-start', path.join(dir, 'effect.dyehpj')]);
+  const launch = calls.find(c => c[1] === 'project_launch');
+  assert.deepEqual(launch.slice(2), [{ operation: 'openLocal', path: dir }, { pid: 700 }]);
+  assert.ok(marks[0]?.expires_at > Date.now(), 'the new project is marked before the native launch');
+  assert.equal(fs.existsSync(quietMarkFile(dir)), false);
+});
+
+test('Windows cold open reports a missing idle plugin and removes the quiet mark', async () => {
+  const { d, windows, calls } = world(); d.platform = 'win32'; windows.clear(); d.openTimeoutMs = 0;
+  d.openWithApp = async file => calls.push(['windows-start', file]);
+  const dir = project();
+  await assert.rejects(new Projects(d).open({ path: dir }), /EDITOR_BOOTSTRAP_TIMEOUT/);
+  assert.equal(fs.existsSync(quietMarkFile(dir)), false);
+  assert.equal(calls.some(c => c[1] === 'project_launch'), false);
 });

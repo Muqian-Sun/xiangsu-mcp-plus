@@ -45,9 +45,14 @@ function modeOf(request) {
   return r.subject && r.subject.type === 'video' && !String(r.prompt || '').trim() && !(r.references || []).length ? 'direct' : 'motion';
 }
 
+function requireOpenManager(mgr) {
+  if (mgr.destroyed) throw Error('AR_VIDEO_MANAGER_CLOSED: 素材库已关闭；请重新打开素材库后重试，仍未恢复时保存并重开工程');
+  return mgr;
+}
+
 const methods = {
   arVideo() {
-    return this.mod(M.assetsLibrary).AssetsLibrary.getInstance().arVideoManager;
+    return requireOpenManager(this.mod(M.assetsLibrary).AssetsLibrary.getInstance().arVideoManager);
   },
 
   arVideoLimits() {
@@ -229,16 +234,31 @@ const methods = {
     const hit = () => mgr.tasks.getValue().find((t) => String(t.recordTaskId) === task_id);
     if (hit()) return hit();
     await mgr.refreshRecords();
-    for (let page = 1; !hit() && mgr.recordHasMore && page < HISTORY_PAGES; page++) await mgr.loadMoreRecords();
+    requireOpenManager(mgr);
+    for (let page = 1; !hit() && mgr.recordHasMore && page < HISTORY_PAGES; page++) await this.arVideoLoadMore(mgr);
     if (!hit()) throw Error(`AR_VIDEO_TASK_NOT_FOUND: ${task_id} is not in this account's latest ${HISTORY_PAGES * HISTORY_PAGE} AR 视频 tasks`);
     return hit();
+  },
+
+  async arVideoLoadMore(mgr) {
+    requireOpenManager(mgr);
+    const cursor = mgr.recordCursor;
+    const hasMore = mgr.recordHasMore;
+    const ids = new Set(mgr.tasks.getValue().map((t) => t.recordTaskId ?? t.id));
+    await mgr.loadMoreRecords();
+    requireOpenManager(mgr);
+    const after = new Set(mgr.tasks.getValue().map((t) => t.recordTaskId ?? t.id));
+    if (mgr.recordCursor === cursor && mgr.recordHasMore === hasMore && ids.size === after.size && [...ids].every((id) => after.has(id))) {
+      throw Error(`AR_VIDEO_HISTORY_STALLED: 生成记录翻页没有进展${mgr.operationError.getValue() ? `：${mgr.operationError.getValue()}` : ''}；请重新打开素材库后重试`);
+    }
   },
 
   async arVideoTasks({ offset = 0, count = HISTORY_PAGE }) {
     this.arVideoEnsureEnabled();
     const mgr = this.arVideo();
     await mgr.refreshRecords();
-    while (mgr.tasks.getValue().length < offset + count && mgr.recordHasMore) await mgr.loadMoreRecords();
+    requireOpenManager(mgr);
+    while (mgr.tasks.getValue().length < offset + count && mgr.recordHasMore) await this.arVideoLoadMore(mgr);
     const all = [...mgr.tasks.getValue()].sort((a, b) => b.createdAt - a.createdAt);
     const items = [];
     for (const t of all.slice(offset, offset + count)) items.push(await this.arVideoView(t));

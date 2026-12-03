@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import platform from './platform/shared.mjs';
 
 // Editor cache, regenerated on open and useless as a reference.
 const SKIP_DIRS = new Set(['Library']);
@@ -24,10 +25,10 @@ export const DOWNLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 const real = (p) => {
   const abs = path.resolve(p);
   try {
-    return fs.realpathSync(abs);
+    return platform.pathIdentity(fs.realpathSync(abs));
   } catch (_) {
     const parent = path.dirname(abs);
-    return parent === abs ? abs : path.join(real(parent), path.basename(abs));
+    return platform.pathIdentity(parent === abs ? abs : path.join(real(parent), path.basename(abs)));
   }
 };
 const inside = (child, parent) => {

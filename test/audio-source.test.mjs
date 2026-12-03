@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import archive from '../src/archive.mjs';
 import { createRequire } from 'node:module';
 import { PNG } from 'pngjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -240,7 +240,7 @@ test('local asset checks decode PNG/MP3/video and test ZIP contents before any r
   await assert.rejects(validateAudioSourceAsset({ file_path: brokenIcon, kind: 'icon' }));
   const video = path.join(dir, 'show.mp4'); fs.writeFileSync(video, 'video fixture');
   await assert.rejects(validateAudioSourceAsset({ file_path: video, kind: 'showcase' }, { videoProbe: async () => ({ has_audio: false }) }), /SHOWCASE_NEEDS_AUDIO/);
-  const zip = path.join(dir, 'source.zip'); execFileSync('/usr/bin/zip', ['-q', zip, 'a.mp3'], { cwd: dir });
+  const zip = path.join(dir, 'source.zip'); archive.writeArchive(dir, zip, { files: ['a.mp3'] });
   assert.equal((await validateAudioSourceAsset({ file_path: zip, kind: 'project' })).zip_integrity, true);
   const badZip = path.join(dir, 'broken.zip'); fs.writeFileSync(badZip, 'not a ZIP');
   await assert.rejects(validateAudioSourceAsset({ file_path: badZip, kind: 'project' }));

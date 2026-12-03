@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import shared from './platform/shared.mjs';
 
 export const CAPABILITIES_RESOURCE_URI = 'xiangsu://capabilities';
 
@@ -236,11 +236,9 @@ const FUNCTION_MAPPINGS = [
   { match: /花字|歌词|时间轴|卡点/i, menu_ids: ['TimelinePlayer', 'ScreenTextJS', 'Text3D'], tool: 'text_template / timeline', note: '场景文字模板与时间轴轨道/节拍编辑' },
 ];
 
-export function readEditorVersion(appRoot = process.env.XIANGSU_APP ?? '/Applications/Douyin AR.app') {
+export function readEditorVersion(appRoot) {
   try {
-    const plist = path.join(appRoot, 'Contents/Info.plist');
-    if (!fs.existsSync(plist)) return 'unknown';
-    return execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist], { encoding: 'utf8' }).trim() || 'unknown';
+    return shared.editorVersion(appRoot);
   } catch (_) {
     return 'unknown';
   }

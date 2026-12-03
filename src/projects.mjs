@@ -2,52 +2,27 @@
 // this module waits for the resulting window and finishes the job (e.g. first save of a new project).
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { promisify } from 'node:util';
+import { isEditorApp, appKey } from './platform/index.mjs';
+import shared from './platform/shared.mjs';
+
+export { openWithApp, frontApp, activateApp } from './platform/index.mjs';
 
 const { quietMarkFile, QUIET_NEW_PROJECT } = createRequire(import.meta.url)('../editor-plugin/library.cjs');
 
-const BUNDLE_ID = 'com.ies.dyeh';
-// The home process is com.ies.dyeh, its project windows com.ies.dyeh.orionkit.
-const EDITOR_BUNDLE = /^com\.ies\.dyeh(\.|$)/;
-const TMP_MARK = `${path.sep}ProjectCreatedTmp${path.sep}`;
+const isTempProject = (p) => p.replace(/\\/g, '/').includes('/ProjectCreatedTmp/');
 // Picked: how often the focus is checked while a window opens; with it the focus a window process took
 // came back within 70–190 ms (9.8.1, 9.8.3).
 const FOCUS_POLL_MS = 100;
 // Measured on 9.8.1: the last activation came about 0.1 s before the window turned minimized, and the
 // window state is polled once a second, so the focus is watched for one second more.
 const FOCUS_TAIL_MS = 1000;
-const run = promisify(execFile);
-
-// -g: 像塑 starts without coming to the front.
-export function openWithApp(file, exec = run) {
-  return exec('open', ['-g', '-b', BUNDLE_ID, file]);
-}
-
-// The app in front as { pid, bundle_id }; null when no app is, or it quit between the two queries
-// (lsappinfo then prints [ NULL ] for it).
-export async function frontApp(exec = run) {
-  const asn = (await exec('lsappinfo', ['front'])).stdout.trim();
-  if (!asn.startsWith('ASN:')) return null;
-  const { stdout } = await exec('lsappinfo', ['info', '-only', 'pid', '-only', 'bundleid', asn]);
-  if (stdout.includes('"pid"=[ NULL ]')) return null;
-  const pid = /"pid"=(\d+)/.exec(stdout);
-  const bundle = /"CFBundleIdentifier"="([^"]+)"/.exec(stdout);
-  if (!pid || !bundle) throw Error(`FRONT_APP_UNREADABLE: lsappinfo said ${JSON.stringify(stdout)} for ${asn}`);
-  return { pid: Number(pid[1]), bundle_id: bundle[1] };
-}
-
-// Through LaunchServices, which needs no Accessibility or Automation permission.
-export function activateApp(bundleId, exec = run) {
-  return exec('open', ['-b', bundleId]);
-}
 
 const real = (p) => {
   try {
-    return fs.realpathSync(p);
+    return shared.pathIdentity(fs.realpathSync(p));
   } catch (_) {
-    return path.resolve(p);
+    return shared.pathIdentity(p);
   }
 };
 const samePath = (a, b) => !!a && !!b && real(a) === real(b);
@@ -170,8 +145,15 @@ export class Projects {
     const loop = (async () => {
       while (!stopped) {
         const front = await this.d.frontApp();
-        if (front && EDITOR_BUNDLE.test(front.bundle_id)) await this.d.activateApp(state.owner.bundle_id);
-        else if (front) state.owner = front;
+        if (front && isEditorApp(front)) {
+          try {
+            await this.d.activateApp(state.owner);
+            state.error = null;
+          } catch (e) {
+            state.error = e;
+            if (!String(e.message).startsWith('WINDOWS_FOREGROUND_DENIED')) throw e;
+          }
+        } else if (front) state.owner = front;
         await this.d.sleep(FOCUS_POLL_MS);
       }
     })().catch((e) => {
@@ -189,7 +171,7 @@ export class Projects {
   // itself is in front, where the user is working in it.
   async keepingFocus(fn) {
     const owner = await this.d.frontApp();
-    const stop = owner && !EDITOR_BUNDLE.test(owner.bundle_id) ? this.keepFocus(owner) : null;
+    const stop = owner && !isEditorApp(owner) ? this.keepFocus(owner) : null;
     let value;
     let focus = null;
     try {
@@ -198,7 +180,7 @@ export class Projects {
     } finally {
       if (stop) focus = await stop();
     }
-    return { value, kept_on: focus ? focus.owner.bundle_id : null, error: focus && focus.error ? `FOCUS_NOT_RETURNED: ${focus.error.message}` : null };
+    return { value, kept_on: focus ? appKey(focus.owner) : null, error: focus && focus.error ? `FOCUS_NOT_RETURNED: ${focus.error.message}` : null };
   }
 
   // Opens a project window that stays minimized, with the focus kept off 像塑.
@@ -236,7 +218,17 @@ export class Projects {
     if (activity !== undefined) launch.activity = activity;
     const opened = await this.openQuietly(
       abs,
-      () => (windows.length ? this.launch(windows[0].pid, launch) : this.d.openWithApp(file)),
+      async () => {
+        if (windows.length) return this.launch(windows[0].pid, launch);
+        await this.d.openWithApp(file);
+        if ((this.d.platform ?? process.platform) === 'win32') {
+          // Start the Windows launcher, then use its idle plugin process. File associations
+          // and guessed executable arguments are not used to open a project.
+          const idle = await waitFor(async () => (await this.windows()).find((w) => !w.project_path), { timeoutMs: this.d.openTimeoutMs, sleep: this.d.sleep });
+          if (!idle) throw Error('EDITOR_BOOTSTRAP_TIMEOUT: no idle plugin window appeared after starting 像塑');
+          return this.launch(idle.pid, launch);
+        }
+      },
       async () => (await this.windows()).find((x) => samePath(x.project_path, abs)),
     );
     if (!opened) throw Error(`OPEN_TIMEOUT: ${abs} did not finish opening; 像塑 may be showing a dialog (e.g. version upgrade) that needs a click`);
@@ -252,7 +244,7 @@ export class Projects {
     const opened = await this.openQuietly(
       QUIET_NEW_PROJECT,
       () => this.launch(windows[0].pid, { operation: 'createNew' }),
-      async () => (await this.windows()).find((x) => !seen.has(`${x.pid}|${x.project_path}`) && x.project_path && x.project_path.includes(TMP_MARK)),
+      async () => (await this.windows()).find((x) => !seen.has(`${x.pid}|${x.project_path}`) && x.project_path && isTempProject(x.project_path)),
     );
     if (!opened) throw Error('NEW_PROJECT_TIMEOUT: no new project window appeared');
     return { ...opened.window, background: opened.background };
@@ -285,7 +277,7 @@ export class Projects {
     const res = await this.d.callPlugin('project_close', { discard_changes: !!args.discard_changes }, { pid });
     const gone = await waitFor(() => !this.d.listInstances().some((s) => s.pid === pid), { timeoutMs: this.d.closeTimeoutMs, sleep: this.d.sleep });
     if (!gone) throw Error(`CLOSE_TIMEOUT: window ${pid} is still running`);
-    if (owner && !EDITOR_BUNDLE.test(owner.bundle_id)) this.spawnWatch = this.watchSpawn(owner, before);
+    if (owner && !isEditorApp(owner)) this.spawnWatch = this.watchSpawn(owner, before);
     return { closed: true, pid, project_path: res.project_path, discarded_changes: res.discarded_changes };
   }
 

@@ -52,7 +52,7 @@ try {
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', work], root));
   const files = packed.files.map((f) => f.path);
   assert.equal(packed.version, pkg.version);
-  for (const file of ['src/server.mjs', 'install.sh', 'scripts/install.mjs', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
+  for (const file of ['src/server.mjs', 'install.sh', 'scripts/install.mjs', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'src/platform/windows.mjs', 'src/platform/windows.ps1', 'src/platform/macos.mjs', 'editor-plugin/platform.cjs', 'editor-plugin/features/archive.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
   for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'install.sh', 'scripts/install.mjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
   report.tarball = path.join(work, packed.filename);
   report.file_count = files.length;
@@ -84,6 +84,11 @@ try {
       assert.equal(client.getServerVersion().version, pkg.version);
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name);
+      if (mode === 'flat') {
+        const baseline = read(path.join(root, 'test/fixtures/mac-0.10.0-contract.json'));
+        const actual = tools.map(({ name, inputSchema, outputSchema, annotations }) => ({ name, inputSchema, ...(outputSchema ? { outputSchema } : {}), ...(annotations ? { annotations } : {}) })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
+        assert.deepEqual(actual, baseline.tools, 'Packed tools must preserve all Mac 0.10.0 contracts');
+      }
       for (const name of ['editor_capabilities', 'graph_params', 'project_rename', 'managed_scene', 'compile_check', 'playthrough_test']) {
         if (mode === 'flat') assert.ok(names.includes(name), `Missing ${name}`);
         else assert.equal((await json('tool_describe', { name })).name, name);
@@ -152,6 +157,13 @@ try {
   assert.equal(typeof Plugin.prototype.initPlugin, 'function');
   const { METHODS } = createRequire(import.meta.url)(path.join(upgraded.code, 'library.cjs'));
   for (const name of ['graph_params', 'managed_scene', 'compile_check', 'playthrough_run']) assert.equal(typeof METHODS[name], 'string', `Missing plugin method ${name}`);
+  // The editor copy needs its own pure-JS dependencies after the original npm tree is gone.
+  const stableRequire = createRequire(path.join(upgraded.code, 'library.cjs'));
+  for (const dependency of ['adm-zip', 'image-size']) assert.equal(path.relative(fs.realpathSync(upgraded.code), stableRequire.resolve(dependency)).split(path.sep)[0], 'node_modules', `Dependency escaped stable plugin: ${dependency}`);
+  const { readArchive } = stableRequire('./features/archive.cjs');
+  const zipFile = path.join(work, 'stable-archive.zip'), zip = new (stableRequire('adm-zip'))();
+  zip.addFile('中文 [01].txt', Buffer.from('stable plugin')); zip.writeZip(zipFile);
+  assert.equal(readArchive(zipFile).get('中文 [01].txt').toString(), 'stable plugin');
   report.plugin_code = upgraded.code;
   report.plugin_entry = pluginEntry(upgradeRoot);
   checked('generated plugin entry and new feature modules load after deleting both npx caches');

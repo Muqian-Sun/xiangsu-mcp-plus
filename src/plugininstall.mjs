@@ -1,11 +1,14 @@
-// Installs the XiangsuMcpPlus editor plugin into 像塑's local plugin folder on macOS. The plugin's
+// Installs the XiangsuMcpPlus editor plugin into 像塑's local plugin folder on macOS or Windows. The plugin's
 // index.js requires editor-plugin/runtime.cjs by absolute path, so that code must stay where it is:
 // a package run from npx's cache is copied to the state directory first.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const platform = require('../editor-plugin/platform.cjs');
 
 export const PLUGIN_NAME = 'XiangsuMcpPlus';
 const PLUGIN_VERSION = '0.3.0';
@@ -14,11 +17,10 @@ const PKG_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const STATE_ROOT = process.env.XIANGSU_MCP_PLUS_STATE || path.join(os.homedir(), '.xiangsu-mcp-plus');
 
 // The editor loads plugins from a folder per editor version, which exists once 像塑 has run.
-export function editorPluginRoot(appRoot = process.env.XIANGSU_APP ?? '/Applications/Douyin AR.app') {
-  const plist = path.join(appRoot, 'Contents/Info.plist');
-  if (!fs.existsSync(plist)) throw Error(`EDITOR_NOT_FOUND: ${appRoot}`);
-  const editorVersion = execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist], { encoding: 'utf8' }).trim();
-  const root = path.join(os.homedir(), 'Library/Application Support/DouyinAR/Plugins', `v${editorVersion}`, 'Local');
+export function editorPluginRoot(appRoot) {
+  if (process.env.XIANGSU_PLUGIN_ROOT) return process.env.XIANGSU_PLUGIN_ROOT;
+  const editorVersion = platform.editorVersion(appRoot);
+  const root = path.join(platform.userDataRoot(), 'Plugins', `v${editorVersion}`, 'Local');
   if (!fs.existsSync(root)) throw Error(`PLUGIN_ROOT_NOT_FOUND: ${root} (start 像塑 once first)`);
   return root;
 }
@@ -54,6 +56,16 @@ function stableCode(pkgRoot, version, stateRoot) {
     const tmp = `${dest}.tmp-${process.pid}`;
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.cpSync(src, tmp, { recursive: true });
+    // The stable plugin copy must also survive deletion of npx's node_modules.
+    for (const name of ['adm-zip', 'image-size']) {
+      let root = path.dirname(require.resolve(name));
+      while (!fs.existsSync(path.join(root, 'package.json')) || readJson(path.join(root, 'package.json')).name !== name) {
+        const parent = path.dirname(root);
+        if (parent === root) throw Error(`PLUGIN_DEPENDENCY_NOT_FOUND: ${name}`);
+        root = parent;
+      }
+      fs.cpSync(root, path.join(tmp, 'node_modules', name), { recursive: true });
+    }
     fs.renameSync(tmp, dest);
   }
   return dest;

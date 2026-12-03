@@ -2,10 +2,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import * as macos from './platform/macos-media.mjs';
 
-const run = promisify(execFile);
 // Picked, not measured: frames are for the current task; a day covers it without piling up.
 export const FRAMES_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -20,35 +19,38 @@ export function framesDir({ root = path.join(os.tmpdir(), 'xs-preview-frames'), 
 }
 
 // `box` is { x, y, width, height } as fractions of the frame (0–1), so it does not depend on the
-// screenshot resolution. sips takes the size as height width and the offset as y x.
-export async function cropImage(file, box, { exec = run } = {}) {
-  const { stdout } = await exec('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file]);
-  const w = Number((/pixelWidth:\s*(\d+)/.exec(stdout) || [])[1]);
-  const h = Number((/pixelHeight:\s*(\d+)/.exec(stdout) || [])[1]);
-  if (!(w > 0 && h > 0)) throw Error(`NOT_AN_IMAGE: ${file}`);
+// screenshot resolution.
+export async function cropImage(file, box, options = {}) {
+  if (process.platform === 'darwin') return macos.cropImage(file, box, options);
+  const image = await loadImage(file);
+  const { width: w, height: h } = image;
   const x = Math.round(box.x * w);
   const y = Math.round(box.y * h);
   const cw = Math.max(1, Math.min(w - x, Math.round(box.width * w)));
   const ch = Math.max(1, Math.min(h - y, Math.round(box.height * h)));
-  await exec('sips', ['-c', String(ch), String(cw), '--cropOffset', String(y), String(x), file, '--out', file]);
+  const canvas = createCanvas(cw, ch);
+  canvas.getContext('2d').drawImage(image, x, y, cw, ch, 0, 0, cw, ch);
+  fs.writeFileSync(file, canvas.toBuffer(imageType(file)));
   return { width: cw, height: ch };
 }
 
 // The pixels of a preview frame (the editor's JPEG) as PNG bytes, for decoding with pngjs.
-export async function jpegToPng(jpeg, { exec = run } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xs-jpeg-'));
-  try {
-    const src = path.join(dir, 'frame.jpg');
-    const out = path.join(dir, 'frame.png');
-    fs.writeFileSync(src, jpeg);
-    await exec('sips', ['-s', 'format', 'png', src, '--out', out]);
-    return fs.readFileSync(out);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+export async function jpegToPng(jpeg, options = {}) {
+  if (process.platform === 'darwin') return macos.jpegToPng(jpeg, options);
+  const image = await loadImage(jpeg);
+  const canvas = createCanvas(image.width, image.height);
+  canvas.getContext('2d').drawImage(image, 0, 0);
+  return canvas.toBuffer('image/png');
 }
 
 // Scales the image in place so its longer side is `maxSide`, keeping the aspect ratio.
-export async function resizeImage(file, maxSide, { exec = run } = {}) {
-  await exec('sips', ['-Z', String(maxSide), file, '--out', file]);
+const imageType = (file) => path.extname(file).toLowerCase() === '.png' ? 'image/png' : path.extname(file).toLowerCase() === '.webp' ? 'image/webp' : 'image/jpeg';
+
+export async function resizeImage(file, maxSide, options = {}) {
+  if (process.platform === 'darwin') return macos.resizeImage(file, maxSide, options);
+  const image = await loadImage(file);
+  const scale = maxSide / Math.max(image.width, image.height);
+  const canvas = createCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+  fs.writeFileSync(file, canvas.toBuffer(imageType(file)));
 }

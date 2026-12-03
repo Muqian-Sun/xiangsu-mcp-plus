@@ -3,13 +3,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appRoot } from './editorres.mjs';
+import { builtin } from './editorres.mjs';
+import archive from './archive.mjs';
 
-const run = promisify(execFile);
+const execute = promisify(execFile);
+const run = (file, args, options) => execute(file, args, { windowsHide: true, ...options });
 
-const skillsRoot = () => path.join(appRoot(), 'Contents/Resources/BuiltinResource/McpTool/resources/skills');
+const skillsRoot = () => builtin('McpTool', 'resources', 'skills');
 
 function mustExist(p, code) {
   if (!fs.existsSync(p)) throw Error(`${code}: ${p}`);
@@ -31,7 +34,7 @@ async function nodeScript(cwd, script, args, { exec = run } = {}) {
 
 async function pythonScript(cwd, script, args, { exec = run } = {}) {
   try {
-    const { stdout, stderr } = await exec('python3', [script, ...args], { cwd, maxBuffer: 32 * 1024 * 1024 });
+    const { stdout, stderr } = await exec(process.env.XIANGSU_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [script, ...args], { cwd, maxBuffer: 32 * 1024 * 1024 });
     return { stdout: String(stdout || ''), stderr: String(stderr || '') };
   } catch (e) {
     throw Error(`H5_PYTHON_FAILED(${path.basename(script)}): ${String(e.stderr || e.stdout || e.message).trim().slice(0, 2000)}`);
@@ -134,18 +137,17 @@ export async function buildH5Bundle({
     if (digests[0] !== digests[1]) {
       return { outcome: 'error', stage: 'convert', diagnostics: { message: `convert not deterministic: ${digests[0]} vs ${digests[1]}` } };
     }
-    const { stdout: shaOut } = await exec('shasum', ['-a', '256', zipPath]);
-    const actual = shaOut.trim().split(/\s+/)[0];
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');
     if (actual !== digests[0]) {
       return { outcome: 'error', stage: 'convert', diagnostics: { message: `zip sha256 ${actual} != digest ${digests[0]}` } };
     }
 
     const unz = path.join(tmp, 'unz');
     fs.mkdirSync(unz);
-    await exec('unzip', ['-q', zipPath, '-d', unz]);
+    archive.extractArchive(zipPath, unz);
     await auditBundle(comp, unz, short_edge, fps, tmp, { exec });
 
-    const rel = path.relative(dyeh, zipPath);
+    const rel = path.relative(dyeh, zipPath).split(path.sep).join('/');
     const artifact_id = `${request_id}-${digests[0].slice(0, 8)}`;
     await nodeScript(dyeh, pub, [
       '--project-root', '.',

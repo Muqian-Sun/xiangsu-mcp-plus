@@ -12,7 +12,7 @@ import { PNG } from 'pngjs';
 import { ffmpeg } from '../src/editorres.mjs';
 
 const server = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/server.mjs');
-const H5_SRC = '/Users/muqian/Downloads/xiangsu-h5-src';
+const H5_SRC = process.env.XIANGSU_E2E_H5_ROOT || path.join(os.homedir(), 'Downloads', 'xiangsu-h5-src');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'xs-e2e-full-'));
 const results = [];
 const pass = (name, detail) => (results.push({ name, ok: true, detail }), console.log(`✔ ${name}`, detail || ''));

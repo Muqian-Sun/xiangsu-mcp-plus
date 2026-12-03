@@ -5,7 +5,8 @@
 // downloaded to and imported from the folder the panel uses, so the panel finds them as well.
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { imageSize } = require('image-size');
+const archive = require('./archive.cjs');
 const { M, editingScene, sceneObjectSet, addedObjectEditors, sceneObjectPath, projectResources, packageRootsAdded, recordImport } = require('./common.cjs');
 
 // The panel's names for the three generation types (AI3DManager/type AIGenType).
@@ -100,14 +101,10 @@ function taskInput(kind, record) {
 
 function failureText(record) {
   const out = (record.outputNodeList || [])[0] || {};
-  return (out.textList || [])[0] || null;
+  return (out.textList || [])[0] || record.message || null;
 }
 
 const methods = {
-  ai3dRun(cmd, args) {
-    return (this.ai3dExec || execFileSync)(cmd, args, { encoding: 'utf8' });
-  },
-
   ai3dConst() {
     return this.mod(M.ai3dConst);
   },
@@ -116,9 +113,8 @@ const methods = {
     checkFile(file, IMAGE_LIMIT.exts, 'IMAGE');
     const mb = fs.statSync(file).size / (1024 * 1024);
     if (mb > IMAGE_LIMIT.maxMB) throw Error(`IMAGE_TOO_LARGE: ${mb.toFixed(1)} MB; the limit is ${IMAGE_LIMIT.maxMB} MB`);
-    const out = this.ai3dRun('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file]);
-    const width = Number((/pixelWidth:\s*(\d+)/.exec(out) || [])[1]);
-    const height = Number((/pixelHeight:\s*(\d+)/.exec(out) || [])[1]);
+    let width, height;
+    try { ({ width, height } = (this.ai3dImageSize || imageSize)(fs.readFileSync(file))); } catch { throw Error(`NOT_AN_IMAGE: ${file}`); }
     if (!(width > 0 && height > 0)) throw Error(`NOT_AN_IMAGE: ${file}`);
     if (width > IMAGE_LIMIT.maxSide || height > IMAGE_LIMIT.maxSide) throw Error(`IMAGE_RESOLUTION: ${width}×${height}; the limit is ${IMAGE_LIMIT.maxSide}×${IMAGE_LIMIT.maxSide}`);
     return { width, height };
@@ -127,7 +123,7 @@ const methods = {
   ai3dCheckVideo(file, kind) {
     const limit = VIDEO_LIMIT[kind];
     checkFile(file, limit.exts, 'VIDEO');
-    const meta = this.mod(M.preview).PreviewManager.getInstance().checkIsValidVideoFile(file);
+    const meta = this.mod(M.preview).PreviewManager.getInstance().checkIsValidVideoFile(file, true);
     if (!meta || !meta.valid) throw Error(`VIDEO_UNREADABLE: ${file}`);
     // The probe gives the duration in microseconds and the size in MB.
     const seconds = meta.duration / 1e6;
@@ -224,7 +220,7 @@ const methods = {
       const coverUp = await this.ai3dUpload(cover, 'Picture');
       // The panel zips the model with its file name at the root of the archive.
       const zip = path.join(dir, 'model.zip');
-      this.ai3dRun('zip', ['-j', '-q', zip, modelPath]);
+        (this.ai3dArchive || archive).writeArchive(path.dirname(modelPath), zip, { files: [path.basename(modelPath)] });
       const modelUp = await this.ai3dUpload(zip, 'File');
       const info = await this.ai3dUploadVideo(video_path);
       const params = { model: `tos://${modelUp.decryptedUri}`, video: info.vid, req_json: { videoCoverUri: coverUp.url, ...reqModel } };
@@ -315,7 +311,7 @@ const methods = {
       created_at: iso(t.createTime),
       finished_at: t.status === 1 ? null : iso(t.finishTime),
       ...taskInput(kind, t),
-      ...(t.status === 3 ? { failure: failureText(t) } : {}),
+      ...(t.status === 3 ? { failure: failureText(t), ...(t.errorCode === undefined ? {} : { failure_code: t.errorCode }) } : {}),
       ...this.ai3dLocal(String(t.taskId)),
     }));
     return { kind, items, next_cursor: data.nextCursor ?? null, has_more: !!data.hasMore };
@@ -339,7 +335,10 @@ const methods = {
       data = await this.ai3dQuery(task_id);
     }
     const out = { task_id, status: STATUS[data.status] || String(data.status) };
-    if (data.status === 3) out.failure = failureText(data);
+    if (data.status === 3) {
+      out.failure = failureText(data);
+      if (data.errorCode !== undefined) out.failure_code = data.errorCode;
+    }
     if (data.status === 2) out.result_ready = !!((((data.outputNodeList || [])[0] || {}).objectInfoList || [])[0] || {}).url;
     return { ...out, ...this.ai3dLocal(task_id) };
   },
@@ -358,7 +357,7 @@ const methods = {
     // Absent until the account's first AI 3D result.
     fs.mkdirSync(path.dirname(info.zipLocalPath), { recursive: true });
     if (!fs.existsSync(info.zipLocalPath)) await this.mod(M.lokiUtils).downloadTemplateFile(url, info.zipLocalPath, DOWNLOAD_TIMEOUT_MS);
-    if (!fs.existsSync(info.unzipLocalPath)) this.ai3dRun('ditto', ['-x', '-k', info.zipLocalPath, info.unzipLocalPath]);
+    if (!fs.existsSync(info.unzipLocalPath)) (this.ai3dArchive || archive).extractArchive(info.zipLocalPath, info.unzipLocalPath);
     const spec = IMPORT[kind];
     const result = info[spec.file];
     if (!fs.existsSync(result)) throw Error(`AI3D_RESULT_MISSING: ${path.basename(result)} is not in task ${task_id}'s result; is it a ${kind} task?`);

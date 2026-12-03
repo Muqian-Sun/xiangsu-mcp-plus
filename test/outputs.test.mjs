@@ -60,7 +60,8 @@ test('an answer over the limit goes to a file with an outline; short ones, error
   const res = spill.apply('rank_list', answer(big));
   const summary = JSON.parse(res.content[0].text);
   assert.equal(res.content.length, 1);
-  assert.match(summary.spilled_to, new RegExp(`^${dir}/outputs/rank_list-2026-11-08T10-00-00-000Z-[0-9a-f]{6}\\.json$`));
+  assert.equal(path.dirname(summary.spilled_to), path.join(dir, 'outputs'));
+  assert.match(path.basename(summary.spilled_to), /^rank_list-2026-11-08T10-00-00-000Z-[0-9a-f]{6}\.json$/);
   assert.equal(fs.readFileSync(summary.spilled_to, 'utf8'), JSON.stringify(big));
   assert.equal(summary.chars, JSON.stringify(big).length);
   assert.equal(SPILL_CHARS, 16000);

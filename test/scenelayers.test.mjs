@@ -42,8 +42,9 @@ const BASE = scene([entity('擦痕摄像机', 10, camera(11)), entity('笔刷0',
 test('scene_set_layer changes only the layer lines and the camera mask, and keeps a backup', () => {
   const dir = project(BASE);
   fs.chmodSync(path.join(dir, 'Assets/main.scene'), 0o640);
+  const beforeMode = fs.statSync(path.join(dir, 'Assets/main.scene')).mode & 0o777;
   const out = setSceneLayers(dir, { objects: [{ object: '笔刷0', layer: 1 }, { object: '#3', layer: 2 }], cameras: [{ object: '擦痕摄像机', visible_layers: [1, 2] }] });
-  assert.equal(fs.statSync(path.join(dir, 'Assets/main.scene')).mode & 0o777, 0o640, 'the file mode is kept');
+  assert.equal(fs.statSync(path.join(dir, 'Assets/main.scene')).mode & 0o777, beforeMode, 'the file mode is kept');
   const after = fs.readFileSync(path.join(dir, 'Assets/main.scene'), 'utf8').split('\n');
   const before = BASE.split('\n');
   const changed = before.map((l, i) => [i, l, after[i]]).filter(([, a, b]) => a !== b);

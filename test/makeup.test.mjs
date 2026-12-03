@@ -354,7 +354,7 @@ test('makeupLayers reads the older FaceMaskDY layers, by the female and male opa
   );
   assert.deepEqual([l['唇部妆容'].region, l['唇部妆容'].part, l['唇部妆容'].surface], ['唇部', '口红', { blend: '线性减淡', intensity: 0.61 }]);
   assert.deepEqual([l['圆眼'].region, l['圆眼'].part], ['眼部', '眼线']);
-  assert.deepEqual([l['旧美瞳'].texture, l['旧美瞳'].color, l['旧美瞳'].faces], ['tex/iris.png', '#5A4632', [0]], 'an older EyeColor\'s texture and faces');
+  assert.deepEqual([l['旧美瞳'].texture, l['旧美瞳'].color, l['旧美瞳'].faces], [path.join("tex", "iris.png"), '#5A4632', [0]], 'an older EyeColor\'s texture and faces');
   assert.deepEqual(out.groups.颊, ['#2 面部_腮红（腮红，正片叠底，女 0.6 / 男 0.3）']);
   assert.ok(!out.absent.includes('唇') && !out.absent.includes('眼妆'), 'the old layers count');
 });

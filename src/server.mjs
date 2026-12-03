@@ -18,6 +18,7 @@ import { callPlugin, listInstances } from './bridge.mjs';
 import { OfficialMcp, OfficialUnreachable } from './official.mjs';
 import { fetchImage, fetchImageBytes, readImageFile, sniffImage } from './images.mjs';
 import { Projects, activateApp, frontApp, openWithApp } from './projects.mjs';
+import platform from './platform/shared.mjs';
 import { prepareIcon } from './icons.mjs';
 import { BLEND_MODES, dropUnset, formatObjects, formatTree, pickInspect, resolveComponentRefs, resolveObject, resolveRefs, sceneObjects } from './inspect.mjs';
 import { loadScene } from './scenefile.mjs';
@@ -505,13 +506,7 @@ export function createServer(deps = {}) {
   const officialInstance = async ({ project_path, instance_id }) => {
     if (instance_id !== undefined) return String(instance_id);
     const list = await projects.officialInstances();
-    const real = (p) => {
-      try {
-        return fs.realpathSync(p);
-      } catch (_) {
-        return path.resolve(p);
-      }
-    };
+    const real = platform.pathIdentity;
     const hits = project_path ? list.filter((i) => i.project_path && real(i.project_path) === real(project_path)) : list;
     if (hits.length === 1) return String(hits[0].instance_id);
     throw Error(project_path ? `NO_UNIQUE_INSTANCE for ${project_path}: ${hits.length} matches` : `AMBIGUOUS_INSTANCE: ${list.length} editor windows; pass project_path or instance_id`);
@@ -682,7 +677,7 @@ export function createServer(deps = {}) {
       run: async (args) => {
         if (args.action === 'inspect') return text(inspectProject(args.path));
         if (args.action === 'rename' && args.path && args.new_name) {
-          const canonical = p => { try { return fs.realpathSync(p); } catch (_) { return path.resolve(p); } };
+          const canonical = platform.pathIdentity;
           const paths = [args.path, path.join(path.dirname(args.path), args.new_name.trim())].map(canonical);
           // Native IPC can resolve undefined on rejection. Give open-project failures a useful cause.
           const open = (await openPaths()).find(p => paths.includes(canonical(p)));
@@ -1512,7 +1507,7 @@ export function createServer(deps = {}) {
         }
         if (!t.raw.extra) throw Error(`TASK_NOT_RECEIVED: ${task_id}; receive it with task_receive first`);
         const windows = await projects.windows();
-        const mine = windows.find((w) => w.project_path && fs.existsSync(w.project_path) && fs.realpathSync(w.project_path) === fs.realpathSync(projectDir));
+        const mine = windows.find((w) => w.project_path && fs.existsSync(w.project_path) && platform.pathIdentity(w.project_path) === platform.pathIdentity(projectDir));
         const open = !!mine;
         if (open && (await d.callPlugin('project_state', {}, { pid: mine.pid, timeoutMs: 5000 })).changed) throw Error(`PROJECT_HAS_UNSAVED_CHANGES: ${projectDir}; save it first (task_bind closes and reopens the window)`);
         // A task launch goes through another open window; when this project's is the only one, an
@@ -2903,13 +2898,7 @@ export function createServer(deps = {}) {
           .optional(),
       },
       run: async ({ project_dir, objects, cameras }) => {
-        const real = (p) => {
-          try {
-            return fs.realpathSync(p);
-          } catch (_) {
-            return path.resolve(p);
-          }
-        };
+        const real = platform.pathIdentity;
         if ((await openPaths()).some((p) => real(p) === real(project_dir))) throw Error(`PROJECT_OPEN: ${project_dir} is open in an editor window, which would overwrite main.scene on its next save; save_project and project_close it first`);
         return text(setSceneLayers(project_dir, { objects, cameras }));
       },
