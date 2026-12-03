@@ -2,13 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import archive from './archive.mjs';
 import { AUDIO_TEMPLATE_VERSION, openAudioProject } from './audiotemplate.mjs';
 import { validateAudioSourceAsset } from './audiosource.mjs';
 import { renderAudio } from './audioedit.mjs';
 
-const run = promisify(execFile);
 const fileHash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 export const submissionDigest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -46,11 +44,12 @@ export async function prepareAudioSubmission(args, services) {
       }
     }
     const opened = await (services.openProject || openAudioProject)({ project_zip: files.project, out_dir: work });
-    const { stdout: infoBytes } = await run('/usr/bin/unzip', ['-p', files.project, 'customInfo.json']);
+    const contents = archive.readArchive(files.project);
+    const infoBytes = contents.get('customInfo.json');
     const info = JSON.parse(infoBytes);
     if (info.draftType !== 14 || typeof info.draftId !== 'string' || !info.draftId.trim()) throw Error('AUDIO_SUBMIT_INVALID_SOURCE_ID');
-    const { stdout: embedded } = await run('/usr/bin/unzip', ['-p', files.project, 'EcTemplate.zip'], { encoding: 'buffer', maxBuffer: fs.statSync(files.template).size + 65536 });
-    if (!embedded.equals(fs.readFileSync(files.template))) throw Error('AUDIO_SUBMIT_TEMPLATE_SOURCE_MISMATCH');
+    const embedded = contents.get('EcTemplate.zip');
+    if (!embedded?.equals(fs.readFileSync(files.template))) throw Error('AUDIO_SUBMIT_TEMPLATE_SOURCE_MISMATCH');
     const account = await services.context();
     const reviewed = [];
     for (const file_path of new Set(opened.clips.map(c => c.file_path))) {

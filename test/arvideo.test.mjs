@@ -31,6 +31,7 @@ class FakeManager {
     this.tasks = subject([...(opts.tasks || [])]);
     this.pages = opts.pages || [];
     this.recordHasMore = this.pages.length > 0;
+    this.recordCursor = 0;
     this.operationError = subject('');
     this.importing = subject(false);
     this.audits = new Map();
@@ -45,11 +46,13 @@ class FakeManager {
   async refreshRecords() {
     this.calls.refresh++;
     this.recordHasMore = this.pages.length > 0;
+    this.recordCursor = 0;
     this.loaded = 0;
   }
   async loadMoreRecords() {
     this.calls.loadMore++;
     const page = this.pages[this.loaded++] || [];
+    this.recordCursor = this.loaded;
     this.tasks.next([...this.tasks.getValue(), ...page.filter((p) => !this.tasks.getValue().some((t) => t.id === p.id))]);
     this.recordHasMore = this.loaded < this.pages.length;
   }
@@ -333,6 +336,77 @@ test('ar_video_tasks lists newest first with readable state, failure, local file
   const broken = setup({ tasks: [succeeded(s0.root, 'wf9')], ffmpegFails: true });
   const item = (await broken.lib.arVideoTasks({})).items[0];
   assert.deepEqual([item.preview_image_file, item.preview_image_error], [null, 'ffmpeg wrote no image']);
+});
+
+test('ar_video rejects a destroyed manager before use and when it closes during history requests', async () => {
+  const closed = setup();
+  closed.mgr.destroyed = true;
+  assert.throws(() => closed.lib.arVideo(), /AR_VIDEO_MANAGER_CLOSED:.*重新打开素材库.*重开工程/);
+  await assert.rejects(closed.lib.arVideoTasks({}), /AR_VIDEO_MANAGER_CLOSED/);
+  assert.equal(closed.mgr.calls.refresh, 0);
+
+  const refreshing = setup({ tasks: [{ id: 'old', recordTaskId: 'wf-old', status: 'running', createdAt: 1, request: {} }] });
+  refreshing.mgr.refreshRecords = async function () { this.destroyed = true; };
+  await assert.rejects(refreshing.lib.arVideoTasks({ count: 1 }), /AR_VIDEO_MANAGER_CLOSED/);
+
+  const finding = setup();
+  finding.mgr.refreshRecords = async function () {
+    this.destroyed = true;
+    this.tasks.next([{ id: 'found', recordTaskId: 'wf-found', status: 'running', createdAt: 1, request: {} }]);
+  };
+  await assert.rejects(finding.lib.arVideoTask({ task_id: 'wf-found' }), /AR_VIDEO_MANAGER_CLOSED/);
+
+  const loading = setup({ pages: [[]] });
+  loading.mgr.loadMoreRecords = async function () { this.calls.loadMore++; this.destroyed = true; this.recordHasMore = false; };
+  await assert.rejects(loading.lib.arVideoTasks({ count: 1 }), /AR_VIDEO_MANAGER_CLOSED/);
+  assert.equal(loading.mgr.calls.loadMore, 1);
+});
+
+test('ar_video history reports a swallowed page failure without retrying an unchanged page', async () => {
+  for (const lookup of [false, true]) {
+    const { lib, mgr } = setup({ pages: [[]] });
+    mgr.loadMoreRecords = async function () {
+      this.calls.loadMore++;
+      if (this.calls.loadMore > 1) throw Error('TEST_UNCHANGED_PAGE_RETRIED');
+      this.operationError.next('生成记录加载失败，请稍后重试');
+    };
+    const request = lookup ? lib.arVideoTask({ task_id: 'wf-missing' }) : lib.arVideoTasks({ count: 1 });
+    await assert.rejects(request, /AR_VIDEO_HISTORY_STALLED:.*生成记录加载失败，请稍后重试/);
+    assert.equal(mgr.calls.loadMore, 1);
+  }
+});
+
+test('ar_video history accepts empty and duplicate pages when the native cursor advances', async () => {
+  const old = { id: 'old', recordTaskId: 'wf-old', status: 'running', createdAt: 1, request: {} };
+  const newer = { id: 'new', recordTaskId: 'wf-new', status: 'running', createdAt: 2, request: {} };
+  const { lib, mgr } = setup({ tasks: [old], pages: [[], [old], [newer]] });
+  const result = await lib.arVideoTasks({ count: 2 });
+  assert.deepEqual(result.items.map((t) => t.task_id), ['wf-new', 'wf-old']);
+  assert.equal(mgr.calls.loadMore, 3);
+});
+
+test('ar_video history accepts a newly identified cloud task without a count or cursor change', async () => {
+  const local = { id: 'attempt', status: 'unconfirmed', createdAt: 1, request: {} };
+  const accepted = { ...local, recordTaskId: 'wf-accepted', status: 'running' };
+  const next = { id: 'next', recordTaskId: 'wf-next', status: 'running', createdAt: 2, request: {} };
+  const { lib, mgr } = setup({ tasks: [local], pages: [[]] });
+  mgr.loadMoreRecords = async function () {
+    this.calls.loadMore++;
+    this.tasks.next(this.calls.loadMore === 1 ? [accepted] : [accepted, next]);
+    this.recordHasMore = this.calls.loadMore === 1;
+  };
+  const result = await lib.arVideoTasks({ count: 2 });
+  assert.deepEqual(result.items.map((t) => t.task_id), ['wf-next', 'wf-accepted']);
+  assert.equal(mgr.calls.loadMore, 2);
+});
+
+test('ar_video history accepts the final empty page without a cursor change', async () => {
+  const { lib, mgr } = setup({ pages: [[]] });
+  mgr.loadMoreRecords = async function () { this.calls.loadMore++; this.recordHasMore = false; };
+  const result = await lib.arVideoTasks({ count: 1 });
+  assert.deepEqual(result.items, []);
+  assert.equal(result.has_more, false);
+  assert.equal(mgr.calls.loadMore, 1);
 });
 
 test('ar_video_task finds older tasks in the history and waits until the result is composed', async () => {

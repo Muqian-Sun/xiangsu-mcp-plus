@@ -16,8 +16,6 @@ const {
   recordImport,
 } = require('./common.cjs');
 
-const DEFAULT_BUILTIN_ROOT = '/Applications/Douyin AR.app/Contents/Resources/BuiltinResource';
-const PLUGINS_ROOT = '/Applications/Douyin AR.app/Contents/Plugins';
 const GRAPH_EXTS = new Set(['.surfacegraph', '.vfxgraph']);
 
 async function surfaceCommand(lib, name, args) {
@@ -61,15 +59,16 @@ function resolveInsideProject(projectPath, relOrAbs) {
   return { abs, rel: rel.replace(/\\/g, '/') };
 }
 
-function findTimelinePluginDir() {
-  if (!fs.existsSync(PLUGINS_ROOT)) return null;
-  const hit = fs.readdirSync(PLUGINS_ROOT).find((d) => d.startsWith('Timeline@'));
-  return hit ? path.join(PLUGINS_ROOT, hit) : null;
+function findTimelinePluginDir(root) {
+  if (!fs.existsSync(root)) return null;
+  const hits = fs.readdirSync(root).filter((d) => d.startsWith('Timeline@'));
+  if (hits.length > 1) throw Error(`TIMELINE_PLUGIN_AMBIGUOUS: ${hits.join(', ')}`);
+  return hits.length ? path.join(root, hits[0]) : null;
 }
 
-function loadTimelineApi(customLoader) {
+function loadTimelineApi(customLoader, root) {
   if (typeof customLoader === 'function') return customLoader();
-  const dir = findTimelinePluginDir();
+  const dir = findTimelinePluginDir(root);
   if (!dir) throw Error('TIMELINE_PLUGIN_NOT_FOUND: Timeline@* plugin directory not found');
   return require(path.join(dir, 'lib', 'plugin', 'api.js'));
 }
@@ -274,7 +273,8 @@ const methods = {
   async textTemplate({ action, id, kind, text, font_size, color, builtin_root } = {}) {
     if (!['list', 'apply'].includes(action)) throw Error(`INVALID_ACTION: ${action}; valid: list, apply`);
     this.ensureCompatible('templatesTimeline', `text_${action}`);
-    const root = builtin_root || DEFAULT_BUILTIN_ROOT;
+    if (!builtin_root) this.ensureCompatible('templatesTimeline', 'builtin_resources');
+    const root = builtin_root || this.mod(M.globalConfig).url('BuiltinResource');
     const catalog = scanTextTemplates(root);
 
     if (action === 'list') {
@@ -368,7 +368,8 @@ const methods = {
     const ef = this.mod(M.ef);
     const project = ef.Project.getCurrent();
     if (!project || !project.path) throw Error('NO_ACTIVE_PROJECT');
-    const tlApi = loadTimelineApi(this._loadTimelineApi);
+    if (!this._loadTimelineApi) this.ensureCompatible('templatesTimeline', 'timeline_api');
+    const tlApi = this._loadTimelineApi ? loadTimelineApi(this._loadTimelineApi) : loadTimelineApi(null, this.mod(M.globalConfig).url('../Plugins'));
 
     if (action === 'inspect') {
       const assetsDir = path.join(project.path, 'Assets');

@@ -77,6 +77,9 @@ const SYNONYMS = [
   [/花字|动态文字|歌词/gu, 'text_template'],
   [/时间轴|关键帧|卡点/gu, 'timeline'],
   [/节点图|材质图|粒子图/gu, 'graph_params'],
+  [/建模|骨骼|动作迁移|三维/gu, 'dyeh_ai_assets_tools model_3d skeletal_animation editor_capabilities'],
+  [/工程计划|任务计划|续接/gu, 'project_plan'],
+  [/小游戏|游戏制作|游戏包/gu, 'agame_production'],
   [/检测|性能|帧率/gu, 'effect_check run_otsc_check'],
   [/音效|声音|音乐/gu, 'sfx_synth music_search music_apply preview_audio_test'],
 ];

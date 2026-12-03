@@ -5,12 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import archive from './archive.mjs';
 import { probeAudio } from './mediainfo.mjs';
 import { normalizeAudioClips } from './audioedit.mjs';
 
-const run = promisify(execFile);
 // Compatibility target tested with the native backend, rather than an inferred minimum SDK.
 export const AUDIO_TEMPLATE_VERSION = '17.8.0';
 const TEMPLATE_FEATURES = ['E_T', 'E', 'T_Base'];
@@ -40,14 +38,12 @@ function audioModel(clips) {
 }
 
 async function zip(directory, file) {
-  await run('/usr/bin/zip', ['-q', '-r', file, '.'], { cwd: directory });
-  await run('/usr/bin/unzip', ['-t', file]);
+  archive.writeArchive(directory, file);
 }
 
-async function verifyEntry(archive, resource, expected) {
-  // Picked 64 KiB diagnostic budget also covers unzip's stderr for tiny or missing entries.
-  const { stdout } = await run('/usr/bin/unzip', ['-p', archive, resource], { encoding: 'buffer', maxBuffer: Math.max(expected.length + 1, 64 * 1024) });
-  if (!stdout.equals(expected)) throw Error(`AUDIO_TEMPLATE_CONTENT_MISMATCH: ${resource}`);
+async function verifyEntry(archiveFile, resource, expected) {
+  const actual = archive.readArchive(archiveFile).get(resource);
+  if (!actual?.equals(expected)) throw Error(`AUDIO_TEMPLATE_CONTENT_MISMATCH: ${resource}`);
 }
 
 export async function prepareAudioTemplate({ audio_path, clips, out_dir, name = audio_path ? path.basename(audio_path, path.extname(audio_path)) : 'AudioProject' }, { probe = probeAudio, pack = zip } = {}) {
@@ -151,15 +147,17 @@ export async function prepareAudioTemplate({ audio_path, clips, out_dir, name = 
 // Read entries as bytes instead of extracting ZIP links or paths into the filesystem.
 export async function openAudioProject({ project_zip, out_dir }, { probe = probeAudio } = {}) {
   if (!path.isAbsolute(project_zip || '') || !path.isAbsolute(out_dir || '')) throw Error('AUDIO_PROJECT_ABSOLUTE_PATHS_REQUIRED');
-  await run('/usr/bin/unzip', ['-t', project_zip]);
-  const { stdout } = await run('/usr/bin/unzip', ['-Z1', project_zip]);
-  const entries = stdout.trimEnd().split('\n');
+  let contents;
+  try { contents = archive.readArchive(project_zip); } catch (e) {
+    if (e.message.startsWith('ZIP_UNSAFE_OR_DUPLICATE_ENTRY')) throw Error(`AUDIO_PROJECT_UNSAFE_OR_DUPLICATE_ENTRY: ${e.message}`);
+    throw e;
+  }
+  const entries = [...contents.keys()];
   const safe = s => typeof s === 'string' && s.length > 0 && !s.startsWith('/') && !s.includes('\\') && !/[\u0000-\u001f*?\[\]]/.test(s) && !s.split('/').some(p => p === '..' || p === '.');
   if (new Set(entries).size !== entries.length || entries.some(s => !safe(s))) throw Error('AUDIO_PROJECT_UNSAFE_OR_DUPLICATE_ENTRY');
   const read = async name => {
     if (!safe(name) || !entries.includes(name)) throw Error(`AUDIO_PROJECT_MISSING_RESOURCE: ${name}`);
-    const { stdout: bytes } = await run('/usr/bin/unzip', ['-p', project_zip, name], { encoding: 'buffer', maxBuffer: 512 * 1024 * 1024 });
-    return bytes;
+    return contents.get(name);
   };
   const info = JSON.parse(await read('customInfo.json'));
   if (info.draftType !== 14) throw Error('AUDIO_PROJECT_WRONG_ARTWORK_TYPE');

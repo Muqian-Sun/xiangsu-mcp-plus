@@ -1,3 +1,4 @@
+import './tmp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -64,6 +65,26 @@ test('buildImageSheet lays out tiles and can resize', async () => {
   assert.ok(sheet.png.length > 100);
   const resized = await buildImageSheet({ items: [{ buf: a }], resize: { width: 32, height: 32 } });
   assert.deepEqual(resized.size, { width: 32, height: 32 });
+});
+
+test('buildImageSheet trims transparent PNGs while keeping JPEG tiles', async () => {
+  const canvas = createCanvas(40, 20);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#4488bb';
+  ctx.fillRect(0, 0, 40, 20);
+  const sheet = await buildImageSheet({
+    items: [{ buf: canvas.toBuffer('image/jpeg'), label: 'J' }, { buf: paddedPng(), label: 'P' }],
+    trim_alpha: true,
+    tile_height: 60,
+  });
+  const rendered = PNG.sync.read(sheet.png);
+  assert.deepEqual({ trim: sheet.trim, rendered: { width: rendered.width, height: rendered.height } }, {
+    trim: [
+      { index: 0, label: 'J', before: { width: 40, height: 20 }, after: { width: 40, height: 20 }, opaque_ratio: null, trimmed: false },
+      { index: 1, label: 'P', before: { width: 100, height: 100 }, after: { width: 20, height: 20 }, opaque_ratio: 0.04, trimmed: true },
+    ],
+    rendered: { width: 180, height: 60 },
+  });
 });
 
 test('lightPresetRegions H matches light_metrics.py proportions on 720×1280', () => {

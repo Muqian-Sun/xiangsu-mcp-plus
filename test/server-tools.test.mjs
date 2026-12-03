@@ -5,7 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createCanvas } from '@napi-rs/canvas';
+import { PNG } from 'pngjs';
 import { createServer } from '../src/server.mjs';
+import { sniffImage } from '../src/images.mjs';
 import { FONT, frameFile } from './drawing.mjs';
 
 // Tests of the tools added for the project scripts (icons, sounds, UI images, preview models, scene
@@ -146,6 +149,7 @@ test('preview_audio_test opens the session, feeds each step while taking frames,
 
 test('the 9.8.3 panel and agent tools route to the right window with their timeouts', async () => {
   const { json, call, seen } = await connect({
+    platform: 'darwin',
     plugin: async (method) => (method === 'custom_gan_tasks' ? { items: [{ task_id: 't1', female_image_url: 'https://out/f.png', video_female_url: 'https://v/f.mp4' }] } : { ok: method }),
   });
   await json('ai_vfx', { action: 'submit', prompt: '金色光环', duration_s: 6 });
@@ -193,6 +197,25 @@ test('image tools copy the editor result out of its cache; repaint sends the mar
   const mat = await call('image_ai_edit', { action: 'matting', image_path: frame, out_dir: out });
   assert.deepEqual(JSON.parse(mat.content[0].text).files, { subject: path.join(out, 'frame_subject.png'), hair: path.join(out, 'frame_hair.png') });
   assert.ok(fs.existsSync(path.join(out, 'frame_hair.png')));
+});
+
+test('image AI writes real PNG bytes when the editor returns JPEG under a misleading cache name', async () => {
+  const dir = tmpdir('xs-ai-jpeg-');
+  const input = await frameFile(dir);
+  const canvas = createCanvas(12, 9);
+  canvas.getContext('2d').fillRect(0, 0, 12, 9);
+  const jpeg = canvas.toBuffer('image/jpeg');
+  assert.equal(sniffImage(jpeg), 'image/jpeg', 'the injected native output is actually JPEG');
+  const native = path.join(dir, 'editor-output.png');
+  fs.writeFileSync(native, jpeg);
+  const { call } = await connect({ plugin: async () => ({ output: native }) });
+  const result = await call('image_ai_edit', { action: 'upscale', image_path: input, out_dir: path.join(dir, 'out') });
+  assert.notEqual(result.isError, true, result.content[0].text);
+  const file = JSON.parse(result.content[0].text).file;
+  const bytes = fs.readFileSync(file);
+  assert.equal(sniffImage(bytes), 'image/png');
+  const decoded = PNG.sync.read(bytes);
+  assert.deepEqual([decoded.width, decoded.height], [12, 9]);
 });
 
 test('preview_record holds full rate on start success and releases it on start failure or stop', async () => {

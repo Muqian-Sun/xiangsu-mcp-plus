@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { Projects, activateApp, frontApp, openWithApp } from '../src/projects.mjs';
+import { Projects } from '../src/projects.mjs';
+import { activateApp, frontApp, openWithApp } from '../src/platform/macos.mjs';
 
 const { quietMarkFile, QUIET_NEW_PROJECT } = createRequire(import.meta.url)('../editor-plugin/library.cjs');
 
@@ -39,6 +40,7 @@ function world({ owner = { pid: 1, bundle_id: 'com.todesktop.cursor' }, shown = 
     },
   };
   const d = {
+    platform: 'darwin',
     official,
     sleep: async () => {},
     openTimeoutMs: 50,
@@ -58,8 +60,8 @@ function world({ owner = { pid: 1, bundle_id: 'com.todesktop.cursor' }, shown = 
       calls.push(['front']);
       return front;
     },
-    activateApp: async (bundle) => {
-      calls.push(['activate', bundle]);
+    activateApp: async (app) => {
+      calls.push(['activate', app.bundle_id]);
       front = owner;
     },
     callPlugin: async (method, params, opts) => {
@@ -185,6 +187,117 @@ test('close targets the window by instance id and waits for it to exit', async (
   const out = await new Projects(d).close({ instance_id: '1', discard_changes: true });
   assert.deepEqual(out, { closed: true, pid: 100, project_path: s16, discarded_changes: true });
   assert.equal(windows.has(100), false);
+});
+
+test('close retries a transient status miss before closing only the requested window', async () => {
+  const { d, windows, calls } = world();
+  windows.set(200, '/other');
+  const target = windows.get(100);
+  const call = d.callPlugin;
+  let injected = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 100 && injected++ === 0) throw Error('temporary status miss');
+    return call(method, params, opts);
+  };
+  let result, error;
+  try { result = await new Projects(d).close({ project_path: target }); } catch (e) { error = e; }
+  assert.ok(injected > 0, 'the target status failure was injected');
+  assert.equal(injected, 2, 'the target status was retried');
+  assert.ifError(error);
+  assert.equal(result.pid, 100);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 1);
+  assert.equal(windows.has(100), false);
+  assert.equal(windows.get(200), '/other');
+});
+
+test('close retries when the target window briefly reports no project path', async () => {
+  const { d, windows, calls } = world();
+  const target = windows.get(100);
+  const call = d.callPlugin;
+  let reads = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 100 && reads++ === 0) return { projectPath: null };
+    return call(method, params, opts);
+  };
+  let result, error;
+  try { result = await new Projects(d).close({ project_path: target }); } catch (e) { error = e; }
+  assert.ok(reads > 0, 'the missing path was injected');
+  assert.equal(reads, 2, 'the target path was re-read');
+  assert.ifError(error);
+  assert.equal(result.pid, 100);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 1);
+});
+
+for (const targetKind of ['project_path', 'instance_id']) test(`close with explicit ${targetKind} ignores a failed status from an unrelated window`, async () => {
+  const { d, windows, calls } = world();
+  windows.set(200, '/other');
+  const call = d.callPlugin;
+  let unrelatedReads = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 200) { unrelatedReads++; throw Error('unrelated status offline'); }
+    return call(method, params, opts);
+  };
+  await assert.rejects(d.callPlugin('status', {}, { pid: 200 }), /unrelated status offline/);
+  assert.equal(unrelatedReads, 1, 'the unrelated status failure was injected');
+  unrelatedReads = 0;
+  let result, error;
+  try { result = await new Projects(d).close(targetKind === 'project_path' ? { project_path: windows.get(100) } : { instance_id: '1' }); } catch (e) { error = e; }
+  assert.ifError(error);
+  assert.equal(result.pid, 100);
+  assert.equal(unrelatedReads, targetKind === 'instance_id' ? 0 : 1, 'an explicit instance skips unrelated status; an explicit path tolerates it');
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 1);
+  assert.equal(windows.get(200), '/other');
+});
+
+test('close rejects a target whose plugin status shows a different project', async () => {
+  const { d, windows, calls } = world();
+  const call = d.callPlugin;
+  let mismatches = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 100) { mismatches++; return { projectPath: '/different' }; }
+    return call(method, params, opts);
+  };
+  let error;
+  try { await new Projects(d).close({ instance_id: '1' }); } catch (e) { error = e; }
+  assert.ok(mismatches > 0, 'the wrong target path was injected');
+  assert.match(error?.message || '', /WINDOW_TARGET_MISMATCH/);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 0);
+  assert.equal(windows.has(100), true);
+});
+
+test('close reports persistent status failure and never closes an unverified window', async () => {
+  const { d, windows, calls } = world();
+  const call = d.callPlugin;
+  let failures = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status') { failures++; throw Error('status offline'); }
+    return call(method, params, opts);
+  };
+  let error;
+  try { await new Projects(d).close({ instance_id: '1' }); } catch (e) { error = e; }
+  assert.ok(failures > 0, 'the status failure was injected');
+  assert.ok(failures > 1, 'the status failure was retried');
+  assert.match(error?.message || '', /WINDOW_STATUS_UNAVAILABLE.*100.*status offline/);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 0);
+  assert.equal(windows.has(100), true);
+});
+
+test('close without a target does not choose one window while another status is unreadable', async () => {
+  const { d, windows, calls } = world();
+  windows.set(200, '/other');
+  const call = d.callPlugin;
+  let injected = 0;
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'status' && opts.pid === 200 && injected++ === 0) throw Error('temporary status miss');
+    return call(method, params, opts);
+  };
+  let error;
+  try { await new Projects(d).close({}); } catch (e) { error = e; }
+  assert.ok(injected > 0, 'the second window status failure was injected');
+  assert.equal(injected, 2, 'the second window status was retried');
+  assert.match(error?.message || '', /AMBIGUOUS_INSTANCE: 2 windows/);
+  assert.equal(calls.filter((c) => c[1] === 'project_close').length, 0);
+  assert.deepEqual([...windows.keys()], [100, 200]);
 });
 
 test('after a close the focus is watched until the idle window started in its place is up', async () => {
@@ -334,9 +447,9 @@ test('an open hands the focus to the app the user switched to while it opened', 
     if (reads <= fronts.length) front = fronts[reads - 1];
     return front;
   };
-  d.activateApp = async (bundle) => {
-    calls.push(['activate', bundle]);
-    front = fronts.find((f) => f.bundle_id === bundle);
+  d.activateApp = async (app) => {
+    calls.push(['activate', app.bundle_id]);
+    front = fronts.find((f) => f.bundle_id === app.bundle_id);
   };
   const out = await new Projects(d).open({ path: project() });
   assert.deepEqual(calls.filter((c) => c[0] === 'activate'), [['activate', 'com.tencent.WeWorkMac']]);
@@ -361,6 +474,51 @@ test('an open reports a focus watch that broke, with the window open minimized',
   const out = await new Projects(d).open({ path: project() });
   assert.equal(out.background.minimized, true);
   assert.equal(out.background.focus_error, 'FOCUS_NOT_RETURNED: lsappinfo gone');
+});
+
+test('a transient Windows foreground denial keeps watching until the original app is restored', async () => {
+  const { d } = world();
+  const activate = d.activateApp;
+  let attempts = 0;
+  d.activateApp = async (app) => {
+    if (++attempts === 1) throw Error('WINDOWS_FOREGROUND_DENIED: simulated refusal');
+    return activate(app);
+  };
+  const out = await new Projects(d).open({ path: project() });
+  assert.deepEqual({ attempts, background: out.background }, {
+    attempts: 2,
+    background: { minimized: true, focus_kept_on: 'com.todesktop.cursor' },
+  });
+});
+
+test('a persistent Windows foreground denial stays visible in the result', async () => {
+  const { d } = world();
+  d.activateApp = async () => { throw Error('WINDOWS_FOREGROUND_DENIED: persistent refusal'); };
+  const out = await new Projects(d).open({ path: project() });
+  assert.equal(out.background.focus_error, 'FOCUS_NOT_RETURNED: WINDOWS_FOREGROUND_DENIED: persistent refusal');
+});
+
+test('a Windows foreground denial is cleared after another app becomes the foreground', async () => {
+  const terminal = { pid: 1, bundle_id: 'terminal' };
+  const mind = { pid: 2, bundle_id: 'mindcenter' };
+  const { d } = world({ owner: terminal });
+  const call = d.callPlugin;
+  let front = terminal, denials = 0, mindSeen = 0;
+  d.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 1)));
+  d.frontApp = async () => { if (front === mind) mindSeen++; return front; };
+  d.callPlugin = async (method, params, opts) => {
+    if (method === 'project_launch') front = EDITOR;
+    return call(method, params, opts);
+  };
+  d.activateApp = async () => {
+    denials++;
+    front = mind;
+    throw Error('WINDOWS_FOREGROUND_DENIED: simulated refusal');
+  };
+  const out = await new Projects(d).open({ path: project() });
+  assert.equal(denials, 1, 'the foreground activation actually failed');
+  assert.ok(mindSeen > 0, 'the watcher observed the new non-editor foreground');
+  assert.deepEqual(out.background, { minimized: true, focus_kept_on: 'mindcenter' });
 });
 
 test('an open with no editor window marks the project before starting 像塑', async () => {
@@ -404,7 +562,7 @@ test('像塑 is started through LaunchServices without coming to the front, and 
   const seen = [];
   const exec = async (cmd, args) => seen.push([cmd, ...args]);
   await openWithApp('/p/effect.dyehpj', exec);
-  await activateApp('com.todesktop.cursor', exec);
+  await activateApp({ bundle_id: 'com.todesktop.cursor' }, exec);
   assert.deepEqual(seen, [
     ['open', '-g', '-b', 'com.ies.dyeh', '/p/effect.dyehpj'],
     ['open', '-b', 'com.todesktop.cursor'],
@@ -424,4 +582,30 @@ test('ensureFreeWindow refuses when both windows are taken and lists them', asyn
   await new Projects(d).ensureFreeWindow();
   windows.set(200, '/proj/B');
   await assert.rejects(new Projects(d).ensureFreeWindow(), /WINDOW_LIMIT: all 2 project windows .*in use \(100 .*S16 \| 200 \/proj\/B\)/);
+});
+
+test('Windows cold open starts the editor then launches through its idle plugin window', async () => {
+  const owner = { pid: 1, hwnd: '101', exe_path: 'C:\\Tools\\client.exe' };
+  const { d, windows, calls, marks } = world({ owner });
+  d.platform = 'win32'; windows.clear();
+  d.openWithApp = async file => { calls.push(['windows-start', file]); windows.set(700, null); };
+  const dir = project(), result = await new Projects(d).open({ path: dir });
+  assert.equal(result.pid, 200);
+  assert.equal(result.instance_id, '2');
+  assert.equal(result.background.minimized, true);
+  assert.equal(result.background.focus_kept_on, owner.exe_path);
+  assert.deepEqual(calls.find(c => c[0] === 'windows-start'), ['windows-start', path.join(dir, 'effect.dyehpj')]);
+  const launch = calls.find(c => c[1] === 'project_launch');
+  assert.deepEqual(launch.slice(2), [{ operation: 'openLocal', path: dir }, { pid: 700 }]);
+  assert.ok(marks[0]?.expires_at > Date.now(), 'the new project is marked before the native launch');
+  assert.equal(fs.existsSync(quietMarkFile(dir)), false);
+});
+
+test('Windows cold open reports a missing idle plugin and removes the quiet mark', async () => {
+  const { d, windows, calls } = world(); d.platform = 'win32'; windows.clear(); d.openTimeoutMs = 0;
+  d.openWithApp = async file => calls.push(['windows-start', file]);
+  const dir = project();
+  await assert.rejects(new Projects(d).open({ path: dir }), /EDITOR_BOOTSTRAP_TIMEOUT/);
+  assert.equal(fs.existsSync(quietMarkFile(dir)), false);
+  assert.equal(calls.some(c => c[1] === 'project_launch'), false);
 });

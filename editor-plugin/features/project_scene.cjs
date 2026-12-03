@@ -24,10 +24,13 @@ function receipt(value) {
   return value;
 }
 
-function renameReceipt(value, operationId) {
-  receipt(value);
+function renameReceipt(value, operationId, stage) {
+  if (!value || typeof value.success !== 'boolean') {
+    const type = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    throw Error(`INVALID_NATIVE_RESPONSE(${stage}): missing success boolean; received ${type}`);
+  }
   if (value.operationId !== operationId || !['prepared', 'committed', 'rolled_back', 'not_found'].includes(value.state)) {
-    throw Error('INVALID_RENAME_RESPONSE: operation identity or state mismatch');
+    throw Error(`INVALID_RENAME_RESPONSE(${stage}): operation identity or state mismatch`);
   }
   return value;
 }
@@ -45,7 +48,7 @@ const methods = {
     const eh = new (this.mod(M.ehCommandManager).EHCommandManager)();
     if (action !== 'rename') {
       const method = { status: 'getProjectRenameStatus', commit: 'commitProjectRename', rollback: 'rollbackProjectRename' }[action];
-      return renameReceipt(await eh[method](operation_id), operation_id);
+      return renameReceipt(await eh[method](operation_id), operation_id, action);
     }
     if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw Error('INVALID_PATH: absolute project folder required');
     if (typeof new_name !== 'string' || !new_name.trim() || new_name.trim() !== path.basename(new_name.trim()) || ['.', '..'].includes(new_name.trim())) throw Error('INVALID_NAME: sibling folder name required');
@@ -55,12 +58,12 @@ const methods = {
     let prepared;
     try {
       // Native prepare moves the directory and updates the manifest immediately; never present it as a dry run.
-      prepared = renameReceipt(await eh.prepareProjectRename(operation_id, oldPath, new_name.trim(), expected_project_id), operation_id);
+      prepared = renameReceipt(await eh.prepareProjectRename(operation_id, oldPath, new_name.trim(), expected_project_id), operation_id, 'prepare');
       if (!prepared.success) return prepared;
       if (!['prepared', 'committed'].includes(prepared.state) || prepared.oldPath !== oldPath || prepared.newPath !== newPath) throw Error('RENAME_BINDING_MISMATCH');
       // Native replay checks paths/name but not expectedProjectId. Check identity again before commit.
       if (inspectProject(newPath).project_id !== expected_project_id) throw Error('PROJECT_ID_MISMATCH');
-      const committed = renameReceipt(await eh.commitProjectRename(operation_id), operation_id);
+      const committed = renameReceipt(await eh.commitProjectRename(operation_id), operation_id, 'commit');
       if (committed.success && (committed.state !== 'committed' || committed.oldPath !== oldPath || committed.newPath !== newPath)) throw Error('RENAME_COMMIT_MISMATCH');
       return committed;
     } catch (e) {

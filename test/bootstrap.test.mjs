@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from './tmp.mjs';
 
+const macTest = (name, fn) => test(name, { skip: process.platform !== 'darwin' && 'requires macOS bash and utilities' }, fn);
 const INSTALLER = fileURLToPath(new URL('../install.sh', import.meta.url));
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 const executable = (file, source) => {
@@ -94,7 +95,7 @@ function installed(result) {
 }
 
 for (const arch of ['arm64', 'x86_64']) {
-  test(`no Node: downloads and verifies the ${arch} runtime, launches with a desktop PATH, reuses it on reinstall`, () => {
+  macTest(`no Node: downloads and verifies the ${arch} runtime, launches with a desktop PATH, reuses it on reinstall`, () => {
     const f = fixture({ arch, stateOverride: false });
     assert.equal(fs.existsSync(path.join(f.bin, 'node')), false);
     installed(f.run());
@@ -117,7 +118,7 @@ for (const arch of ['arm64', 'x86_64']) {
   });
 }
 
-test('old Node is left intact and replaced by a private runtime for the MCP', () => {
+macTest('old Node is left intact and replaced by a private runtime for the MCP', () => {
   const f = fixture({ systemVersion: '22.0.0' });
   const before = fs.readFileSync(path.join(f.bin, 'node'));
   installed(f.run());
@@ -126,7 +127,7 @@ test('old Node is left intact and replaced by a private runtime for the MCP', ()
   succeeded(f.launch());
 });
 
-test('compatible system Node/npm are reused without downloading; override paths and fixed package specs work', () => {
+macTest('compatible system Node/npm are reused without downloading; override paths and fixed package specs work', () => {
   const f = fixture({ systemVersion: '26.0.0' });
   installed(f.run('@muqian/xiangsu-mcp-plus@0.10.0'));
   assert.equal(f.events().some((e) => e.mode === 'curl'), false);
@@ -137,7 +138,7 @@ test('compatible system Node/npm are reused without downloading; override paths 
   assert.equal(JSON.parse(launched.stdout).state, f.state);
 });
 
-test('a cached private runtime takes priority over system Node', () => {
+macTest('a cached private runtime takes priority over system Node', () => {
   const f = fixture({ cached: true, systemVersion: '26.0.0' });
   installed(f.run());
   assert.equal(f.events().some((e) => e.mode === 'curl'), false);
@@ -146,7 +147,7 @@ test('a cached private runtime takes priority over system Node', () => {
   assert.equal(JSON.parse(launched.stdout).path.split(':')[0], path.join(f.state, 'node/bin'));
 });
 
-test('Node without npm gets a complete private runtime', () => {
+macTest('Node without npm gets a complete private runtime', () => {
   const f = fixture({ systemVersion: '24.0.0' });
   fs.rmSync(path.join(f.bin, 'npm'));
   installed(f.run());
@@ -154,7 +155,7 @@ test('Node without npm gets a complete private runtime', () => {
   succeeded(f.launch());
 });
 
-test('a failed npm upgrade reports failure even when an older server and launcher exist', () => {
+macTest('a failed npm upgrade reports failure even when an older server and launcher exist', () => {
   const f = fixture({ cached: true });
   installed(f.run());
   const launcher = path.join(f.state, 'bin/xiangsu-mcp-plus');
@@ -176,7 +177,7 @@ for (const [failure, error] of [
   ['npm', /fixture: npm failed/],
   ['missing-entry', /未找到 MCP 服务入口/],
 ]) {
-  test(`${failure} failure exits nonzero, cleans temporary files and does not report success`, () => {
+  macTest(`${failure} failure exits nonzero, cleans temporary files and does not report success`, () => {
     const f = fixture({ failure });
     const result = f.run();
     assert.notEqual(result.status, 0, result.stdout);
@@ -192,7 +193,7 @@ for (const [failure, error] of [
 }
 
 for (const options of [{ platform: 'Linux' }, { arch: 'aarch64' }]) {
-  test(`unsupported platform/architecture is rejected before installing: ${JSON.stringify(options)}`, () => {
+  macTest(`unsupported platform/architecture is rejected before installing: ${JSON.stringify(options)}`, () => {
     const f = fixture(options);
     assert.notEqual(f.run().status, 0);
     assert.equal(fs.existsSync(f.state), false);

@@ -11,7 +11,10 @@ import { PNG } from 'pngjs';
 import { editorFfmpeg, ffmpeg } from '../src/editorres.mjs';
 import { probeAudio, videoContactSheet } from '../src/mediainfo.mjs';
 import { subsetH5Font, buildH5Bundle } from '../src/h5.mjs';
+import { copyProject } from '../src/works.mjs';
 
+const H5_SRC = process.env.XIANGSU_E2E_H5_ROOT || path.join(os.homedir(), 'Downloads', 'xiangsu-h5-src');
+const PROJECTS_ROOT = process.env.XIANGSU_E2E_PROJECTS_ROOT || path.join(os.homedir(), 'Downloads', 'douyin-texiao');
 const root = path.dirname(fileURLToPath(import.meta.url));
 const server = path.join(root, '../src/server.mjs');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'xs-e2e-scripts-'));
@@ -141,10 +144,10 @@ async function main() {
   // Font subset on a copy of an existing H5 page.
   try {
     const src = path.join(work, 'h5-font');
-    fs.cpSync('/Users/muqian/Downloads/xiangsu-h5-src/snow-polaroid', src, { recursive: true });
+    fs.cpSync(path.join(H5_SRC, "snow-polaroid"), src, { recursive: true });
     const out = await subsetH5Font({
-      font_path: '/Users/muqian/Downloads/xiangsu-h5-src/_fonts/NotoSansSC.ttf',
-      license_path: '/Users/muqian/Downloads/xiangsu-h5-src/_fonts/OFL.txt',
+      font_path: path.join(H5_SRC, "_fonts/NotoSansSC.ttf"),
+      license_path: path.join(H5_SRC, "_fonts/OFL.txt"),
       source_dir: src,
       output_name: 'e2e.woff2',
       extra_text: '0123456789%',
@@ -167,7 +170,7 @@ async function main() {
     fs.writeFileSync(bogus, 'not a font');
     const out = await subsetH5Font({
       font_path: bogus,
-      license_path: '/Users/muqian/Downloads/xiangsu-h5-src/_fonts/OFL.txt',
+      license_path: path.join(H5_SRC, "_fonts/OFL.txt"),
       source_dir: src,
       output_name: 'bad.woff2',
     }).catch((e) => ({ outcome: 'error', diagnostics: { message: String(e.message || e) } }));
@@ -182,22 +185,23 @@ async function main() {
   // given, stop after proving skills are present and the tool returns structured output.
   try {
     const h5src = path.join(work, 'h5-bundle-src');
-    fs.cpSync('/Users/muqian/Downloads/xiangsu-h5-src/snow-polaroid', h5src, { recursive: true });
-    const brief = '/Users/muqian/Downloads/xiangsu-h5-src/snow-polaroid.brief.json';
+    fs.cpSync(path.join(H5_SRC, "snow-polaroid"), h5src, { recursive: true });
+    const brief = path.join(H5_SRC, "snow-polaroid.brief.json");
     // Prefer an existing template project that already has H5 workflow folders if present.
     const candidates = [
-      '/Users/muqian/Downloads/douyin-texiao/四格自拍馆',
-      '/Users/muqian/Downloads/douyin-texiao/正缘星座扭蛋机',
-      '/Users/muqian/Downloads/douyin-texiao/盲盒',
+      path.join(PROJECTS_ROOT, "四格自拍馆"),
+      path.join(PROJECTS_ROOT, "正缘星座扭蛋机"),
+      path.join(PROJECTS_ROOT, "盲盒"),
     ].filter((p) => fs.existsSync(p));
     const dyeh = path.join(work, 'fake-dyeh');
     fs.mkdirSync(dyeh, { recursive: true });
+    if (candidates[0]) copyProject(candidates[0], dyeh);
     // First: skills-missing already covered in unit tests. Here call with real skills + fake dyeh
     // and accept either ok (unlikely without workflow scaffolding) or structured error.
     const out = await buildH5Bundle({
       source_dir: h5src,
       brief_path: brief,
-      project_path: candidates[0] || dyeh,
+      project_path: dyeh,
       request_id: `e2e-${Date.now()}`,
       short_edge: 720,
       fps: 24,

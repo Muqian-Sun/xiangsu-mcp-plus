@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Installs the editor plugin from this package into 像塑's local plugin folder on macOS, replacing
+// Installs the editor plugin from this package into 像塑's local plugin folder on macOS or Windows, replacing
 // whatever version is there. The MCP server does the same by itself at startup when the plugin is
 // missing or older, so this is only needed to point the plugin back at this copy.
 // Other plugins listed in plugins.config.json are preserved.

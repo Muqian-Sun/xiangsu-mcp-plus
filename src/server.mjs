@@ -18,6 +18,7 @@ import { callPlugin, listInstances } from './bridge.mjs';
 import { OfficialMcp, OfficialUnreachable } from './official.mjs';
 import { fetchImage, fetchImageBytes, readImageFile, sniffImage } from './images.mjs';
 import { Projects, activateApp, frontApp, openWithApp } from './projects.mjs';
+import platform from './platform/shared.mjs';
 import { prepareIcon } from './icons.mjs';
 import { BLEND_MODES, dropUnset, formatObjects, formatTree, pickInspect, resolveComponentRefs, resolveObject, resolveRefs, sceneObjects } from './inspect.mjs';
 import { loadScene } from './scenefile.mjs';
@@ -50,12 +51,12 @@ import { playthroughStep, validatePlaythrough, buildPlaythroughReport } from './
 const { inspectProject } = createRequire(import.meta.url)('../editor-plugin/features/project_scene.cjs');
 const { DEFAULT_TIMEOUT_MS: COMPILE_TIMEOUT_MS } = createRequire(import.meta.url)('../editor-plugin/features/compilation.cjs');
 
-const { INNOVATION_KINDS, MAX_MENU_PREVIEW, RANK_TYPES, RANK_FILTERS, EFFECT_SEARCH_KINDS, SEARCH_MAX, SCRIPT_TAGS, SCRIPT_MAX, AI3D_FACE_NUM, AI3D_IMAGE_LIMIT, AI3D_VIDEO_LIMIT, AI3D_MAX_RUNNING, AI3D_PRESET_MODELS, AI3D_HISTORY_PAGE, AR_VIDEO_MODES, AR_VIDEO_HISTORY_PAGE, AI_MAKEUP_IMAGE_LIMIT, AI_MAKEUP_HISTORY_PAGE, CUSTOM_GAN_SELECT_COUNT, IMAGE_MATTING_PARTS, AUDIO_SOURCE_MODES, AUDIO_SOURCE_ASSET_KINDS } = createRequire(
+const { INNOVATION_KINDS, MAX_MENU_PREVIEW, RANK_TYPES, RANK_FILTERS, EFFECT_SEARCH_KINDS, SEARCH_MAX, SCRIPT_TAGS, SCRIPT_MAX, AR_VIDEO_MODES, AR_VIDEO_HISTORY_PAGE, AI_MAKEUP_IMAGE_LIMIT, AI_MAKEUP_HISTORY_PAGE, CUSTOM_GAN_SELECT_COUNT, IMAGE_MATTING_PARTS, AUDIO_SOURCE_MODES, AUDIO_SOURCE_ASSET_KINDS } = createRequire(
   import.meta.url,
 )('../editor-plugin/library.cjs');
 const rankFilter = (key) => z.array(z.enum(Object.keys(RANK_FILTERS[key].options))).optional();
 const LIBRARY_PANELS_TEXT =
-  'general: regular panels (3d_distortion=脸部变形, distortion=美型, gaoguai_gan/makeup_gan=AI 实时变脸, 3d_makeup=美妆, 3d_filter=滤镜, sticker=跟脸贴纸); square: aigc_material=素材广场 (ready-made creator shares, no quota); collection: collection=收藏. Cloud AI generation panels use ai_makeup, ai3d, ar_video, ai_vfx, custom_gan.';
+  'general: regular panels (3d_distortion=脸部变形, distortion=美型, gaoguai_gan/makeup_gan=AI 实时变脸, 3d_makeup=美妆, 3d_filter=滤镜, sticker=跟脸贴纸); square: aigc_material=素材广场 (ready-made creator shares, no quota); collection: collection=收藏. Cloud AI generation panels use ai_makeup, ar_video, ai_vfx, custom_gan; 3D models and skeletal animation use official dyeh_ai_assets_tools.';
 const RANK_TYPE_TEXT = Object.entries(RANK_TYPES).map(([k, name]) => `${k} ${name}`).join('、');
 const SCRIPT_TAG_TEXT = Object.entries(SCRIPT_TAGS).map(([k, name]) => `${k} ${name}`).join('、');
 
@@ -143,14 +144,6 @@ const OFFICIAL_SHOT_SIDE = 569;
 const QR_TTL_SEC = 604800;
 // Picked: the expiry timer fires this long after the code expires, so the clock has surely passed it.
 const QR_PRUNE_SLACK_MS = 1000;
-// Picked, not measured: the subject step usually takes about 20 s (the editor's own estimate); six times that.
-const AI3D_SEGMENT_WAIT_S = 120;
-// Picked, not measured: long enough for one wait to cover a typical generation, short of the client's patience.
-const AI3D_MAX_WAIT_S = 600;
-// Derived: uploads (60 s each in the editor's upload API) plus the submit call, with room to spare.
-const AI3D_SUBMIT_TIMEOUT_MS = 300000;
-// Picked, not measured: the result download (30 s in the editor) plus the import.
-const AI3D_IMPORT_TIMEOUT_MS = 180000;
 // Derived: the editor's video audit (900 s at most) plus the plugin's 240 s wait for the cloud to accept
 // the task, with a minute to spare.
 const AR_VIDEO_SUBMIT_TIMEOUT_MS = 1200000;
@@ -406,10 +399,6 @@ export function createServer(deps = {}) {
   const seenTasks = new Seen('UNKNOWN_TASK', 'tasks_list', 'task_id');
   const seenGrowth = new Seen('UNKNOWN_GROWTH_TASK', 'growth_tasks_list', 'task_id');
   const seenMusic = new Seen('UNKNOWN_MUSIC', 'music_list or music_search', 'music_id');
-  // 实时热点 entries carry t and v that their detail and video requests must send back.
-  // Subjects found by ai3d_gs_segment, kept here so ai3d_gs_submit only needs the segment task id.
-  const segments = new Map();
-
   // Background windows draw at 6 fps; the plugin holds full rate until released, or by itself until
   // hold_ms runs out if the release never arrives.
   const holdFullRate = (projectPath, hold_ms) => d.callPlugin('preview_full_rate', { hold_ms }, { projectPath, timeoutMs: 15000 });
@@ -505,13 +494,7 @@ export function createServer(deps = {}) {
   const officialInstance = async ({ project_path, instance_id }) => {
     if (instance_id !== undefined) return String(instance_id);
     const list = await projects.officialInstances();
-    const real = (p) => {
-      try {
-        return fs.realpathSync(p);
-      } catch (_) {
-        return path.resolve(p);
-      }
-    };
+    const real = platform.pathIdentity;
     const hits = project_path ? list.filter((i) => i.project_path && real(i.project_path) === real(project_path)) : list;
     if (hits.length === 1) return String(hits[0].instance_id);
     throw Error(project_path ? `NO_UNIQUE_INSTANCE for ${project_path}: ${hits.length} matches` : `AMBIGUOUS_INSTANCE: ${list.length} editor windows; pass project_path or instance_id`);
@@ -582,7 +565,13 @@ export function createServer(deps = {}) {
     const got = await d.callPlugin(method, { image_path, ...params }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: IMAGE_AI_TIMEOUT_MS });
     const where = dir ?? (out_dir ? saveDir(out_dir) : d.framesDir());
     const file = path.join(where, `${stem ?? path.basename(image_path, path.extname(image_path))}_${suffix}.png`);
-    fs.copyFileSync(got.output, file);
+    const source = fs.readFileSync(got.output);
+    const format = sniffImage(source);
+    if (format !== 'image/png' && format !== 'image/jpeg') throw Error(`IMAGE_AI_OUTPUT_FORMAT: ${got.output}`);
+    // Windows 10 returned JPEG bytes from an upscale cache file named .png. Match the saved extension.
+    const pngBytes = format === 'image/jpeg' ? await d.jpegToPng(source) : source;
+    if (sniffImage(pngBytes) !== 'image/png') throw Error('IMAGE_AI_PNG_CONVERSION_FAILED');
+    fs.writeFileSync(file, pngBytes);
     const summary = { file, ...(got.mode ? { mode: got.mode } : {}), ...info, ...(out_dir ? {} : { note_files: '临时文件，24 小时后删除；要留存请传 out_dir' }) };
     return { content: [{ type: 'text', text: JSON.stringify(summary, null, 2) }, { type: 'image', mimeType: 'image/jpeg', data: (await previewJpeg(file)).toString('base64') }] };
   };
@@ -611,6 +600,13 @@ export function createServer(deps = {}) {
     sort: workSort,
   };
 
+  // The editor 10.0.0 Windows rename IPC has no usable prepare receipt and does not rename
+  // a closed disposable project. Keep the Mac transaction; do not advertise it on Windows.
+  const unsupportedOwnTools = (d.platform ?? process.platform) === 'win32' ? new Set(['project_rename']) : new Set();
+  const windowsVfxImportUnavailable = (d.platform ?? process.platform) === 'win32';
+  const quietText = (d.platform ?? process.platform) === 'win32'
+    ? 'The window opens minimized. Windows may briefly activate it or deny restoring the previous foreground window; background.focus_kept_on names the last observed non-editor app, and background.focus_error reports an unresolved denial. While minimized: capture_preview / preview_frames shoot the render output, get_scene_view refuses with an explanation, interact_by_dsl screenshots come back black.'
+    : QUIET_TEXT;
   const tools = [
     {
       name: 'ext_status',
@@ -631,7 +627,7 @@ export function createServer(deps = {}) {
           const state = await d.callPlugin('project_state', {}, { pid: w.pid, timeoutMs: 5000 }).catch(() => null);
           windows.push({ ...w, instance_id: ids.get(w.pid) ?? null, unsaved_changes: state ? state.changed : null, self_check });
         }
-        return text({ official, plugin_install: d.pluginInstall ?? null, windows });
+        return text({ official, plugin_install: d.pluginInstall ?? null, windows, ...(unsupportedOwnTools.size ? { unsupported_tools: [...unsupportedOwnTools] } : {}) });
       },
     },
     {
@@ -639,7 +635,7 @@ export function createServer(deps = {}) {
       keywords: '打开 工程 窗口 open',
       description:
         'Open an existing Xiangsu project in a new window. Returns the window pid and official instance_id; already open, it returns as-is without changing that window. ' +
-        QUIET_TEXT +
+        quietText +
         ' Older projects may pop an upgrade dialog needing a click in the editor.',
       shape: { path: z.string().min(1).describe('Absolute path of the project folder (contains effect.dyehpj).') },
       run: async (a) => text(await projects.open(a)),
@@ -647,7 +643,7 @@ export function createServer(deps = {}) {
     {
       name: 'project_new',
       keywords: '新建 工程 空白 new create',
-      description: 'Create a blank Xiangsu project, saved to path on first save (the directory must not exist or must be empty). Needs any project window already open. Returns the new window pid and official instance_id. ' + QUIET_TEXT,
+      description: 'Create a blank Xiangsu project, saved to path on first save (the directory must not exist or must be empty). Needs any project window already open. Returns the new window pid and official instance_id. ' + quietText,
       shape: { path: z.string().min(1).describe('Absolute path of the folder to save the new project into.') },
       run: async (a) => text(await projects.create(a)),
     },
@@ -682,7 +678,7 @@ export function createServer(deps = {}) {
       run: async (args) => {
         if (args.action === 'inspect') return text(inspectProject(args.path));
         if (args.action === 'rename' && args.path && args.new_name) {
-          const canonical = p => { try { return fs.realpathSync(p); } catch (_) { return path.resolve(p); } };
+          const canonical = platform.pathIdentity;
           const paths = [args.path, path.join(path.dirname(args.path), args.new_name.trim())].map(canonical);
           // Native IPC can resolve undefined on rejection. Give open-project failures a useful cause.
           const open = (await openPaths()).find(p => paths.includes(canonical(p)));
@@ -1172,7 +1168,7 @@ export function createServer(deps = {}) {
       name: 'works_open',
       keywords: '打开 作品 编辑器 学习 works open',
       description: 'Download a homepage work and open it in a new editor window (homepage open-work flow; no upgrade dialog, project unsaved). Returns pid, official instance_id, project directory — then study it with get_scene, capture_preview, ... ' +
-        QUIET_TEXT +
+        quietText +
         ' When done: project_close (discard_changes=true), then works_cleanup; the download survives while a window holds it.',
       shape: { ...target, template_id: z.string().describe('A template_id from works_list / works_search / works_by_effect.') },
       run: async (a) => {
@@ -1512,7 +1508,7 @@ export function createServer(deps = {}) {
         }
         if (!t.raw.extra) throw Error(`TASK_NOT_RECEIVED: ${task_id}; receive it with task_receive first`);
         const windows = await projects.windows();
-        const mine = windows.find((w) => w.project_path && fs.existsSync(w.project_path) && fs.realpathSync(w.project_path) === fs.realpathSync(projectDir));
+        const mine = windows.find((w) => w.project_path && fs.existsSync(w.project_path) && platform.pathIdentity(w.project_path) === platform.pathIdentity(projectDir));
         const open = !!mine;
         if (open && (await d.callPlugin('project_state', {}, { pid: mine.pid, timeoutMs: 5000 })).changed) throw Error(`PROJECT_HAS_UNSAVED_CHANGES: ${projectDir}; save it first (task_bind closes and reopens the window)`);
         // A task launch goes through another open window; when this project's is the only one, an
@@ -2361,28 +2357,29 @@ export function createServer(deps = {}) {
     },
     {
       name: 'editor_capabilities',
-      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 素材 生图 图生视频 风格 算法 editor capabilities atlas functions material image video',
+      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 素材 生图 图生视频 风格 算法 建模 骨骼 动作 editor capabilities atlas functions material image video model_3d skeletal_animation',
       annotations: { readOnlyHint: true, openWorldHint: false },
-      description: 'Offline capability map of menus, library panels and AI pipelines. query/category searches play intent; from_functions maps platform labels. ai_profile=material_image|material_video queries the signed-in editor\'s live algorithm catalog; algorithm_id reads its current parameters, defaults and input/output limits. Catalog results are not cached. Generation uses official dyeh_ai_assets_tools.',
+      description: 'Offline capability map of menus, library panels and AI pipelines. query/category searches play intent; from_functions maps platform labels. ai_profile=material_image|material_video reads live algorithms; model_3d|skeletal_animation reads live profile capabilities, including whether text motion is enabled. ai_query=algorithm_list lists skeletal animation presets; algorithm_id reads exact details. Live results are not cached. Generation uses official dyeh_ai_assets_tools.',
       shape: {
         ...target,
         query: z.string().trim().min(1).optional().describe('Keyword or play intent (CN/EN), e.g. 「整蛊」「宠物」「头部分割」「下雪」「涂鸦」.'),
         category: z.string().trim().min(1).optional().describe('Filter by menu group (Face, Body, 2DMenu, 3D, AIEffectMenu, Social, PetEffect, MusicEffect).'),
         from_functions: z.array(z.string().min(1)).min(1).max(30).optional().describe('Platform capability labels from effect_detail.functions / pick_samples to map to editor menu_ids.'),
         refresh: z.boolean().optional().describe('Force refresh from an open editor window into the versioned local cache.'),
-        ai_profile: z.enum(['material_image', 'material_video']).optional().describe('Read live material image/video algorithms; requires an open signed-in editor. Separate from query/category/from_functions/refresh.'),
+        ai_profile: z.enum(['material_image', 'material_video', 'model_3d', 'skeletal_animation']).optional().describe('Live AI capabilities from a signed-in editor. Material profiles default to algorithm_list; 3D profiles default to profiles. Separate from menu queries.'),
+        ai_query: z.enum(['profiles', 'algorithm_list', 'algorithm_detail']).optional().describe('With ai_profile: profiles reads 3D availability; algorithm_list/detail queries material styles or skeletal animation presets. model_3d has no algorithm catalog.'),
         algorithm_id: z.string().min(1).optional().describe('With ai_profile: read this exact algorithm\'s current fields, defaults, constraints and capability_revision.'),
         page_token: z.string().min(1).optional().describe('Live algorithm list only: pass the exact next_page_token from the previous result.'),
         limit: z.number().int().min(1).max(100).optional().describe('Max menu matches or live algorithm page size (1–100), default 25; not used for algorithm details.'),
       },
-      run: async ({ project_path, instance_id, query, category, from_functions, refresh = false, limit, ai_profile, algorithm_id, page_token }) => {
+      run: async ({ project_path, instance_id, query, category, from_functions, refresh = false, limit, ai_profile, ai_query, algorithm_id, page_token }) => {
         if (ai_profile) {
           if (query || category || from_functions || refresh) throw Error('INVALID_ARGUMENTS: ai_profile cannot be combined with menu query/category/from_functions/refresh');
           if (algorithm_id && (page_token !== undefined || limit !== undefined)) throw Error('INVALID_ARGUMENTS: algorithm details do not accept page_token or limit');
           if (project_path !== undefined && instance_id !== undefined) await projects.resolveProjectPath({ project_path, instance_id });
-          return text(await readAiCapabilities({ official: d.official, instance_id: await officialInstance({ project_path, instance_id }), profile_id: ai_profile, algorithm_id, page_token, limit }));
+          return text(await readAiCapabilities({ official: d.official, instance_id: await officialInstance({ project_path, instance_id }), profile_id: ai_profile, query_mode: ai_query, algorithm_id, page_token, limit }));
         }
-        if (algorithm_id !== undefined || page_token !== undefined) throw Error('INVALID_ARGUMENTS: algorithm_id and page_token require ai_profile');
+        if (ai_query !== undefined || algorithm_id !== undefined || page_token !== undefined) throw Error('INVALID_ARGUMENTS: ai_query, algorithm_id and page_token require ai_profile');
         const snap = d.atlas.loadSnapshot();
         const shouldRefresh = refresh || (snap.source === 'baseline' && d.listInstances().length > 0);
         if (shouldRefresh) {
@@ -2508,67 +2505,6 @@ export function createServer(deps = {}) {
         if (!task_id) throw Error('INVALID_ARGUMENTS(ai_makeup): task_id is required for action=import');
         const projectPath = await projects.resolveProjectPath({ project_path, instance_id });
         return text(nameBlends(await d.callPlugin('ai_makeup_import', { task_id, ...(parts ? { parts } : {}) }, { projectPath, timeoutMs: AI_MAKEUP_IMPORT_TIMEOUT_MS })));
-      },
-    },
-    {
-      name: 'ai3d',
-      refs: true,
-      keywords: 'AI 3D 图生 动画 高精度 重建 高斯 模型 导入 取消 ai3d submit tasks import cancel',
-      description: `Library 「AI 3D」 pipeline: submit_image (image→static GLB, ≤${AI3D_IMAGE_LIMIT.maxMB} MB), submit_animation (video→humanoid FBX, model=${Object.keys(AI3D_PRESET_MODELS).join('/')} or .fbx), gs_segment+gs_submit (360° video→3DGS .ply), tasks (list by kind or wait on task_id), import (place into scene), cancel.`,
-      shape: {
-        ...target,
-        action: z.enum(['submit_image', 'submit_animation', 'gs_segment', 'gs_submit', 'tasks', 'import', 'cancel']).describe('Operation.'),
-        image_path: z.string().min(1).optional().describe('submit_image: absolute path of the reference image.'),
-        precision: z.enum(Object.keys(AI3D_FACE_NUM)).optional().describe(`submit_image: ${Object.entries(AI3D_FACE_NUM).map(([k, v]) => `${k}=${v}`).join(', ')}; default medium.`),
-        video_path: z.string().min(1).optional().describe('submit_animation / gs_segment: absolute path of the reference video.'),
-        model: z.string().min(1).optional().describe(`submit_animation: ${Object.keys(AI3D_PRESET_MODELS).join('/')} or local .fbx path; default whole.`),
-        seg_task_id: z.string().min(1).optional().describe('gs_submit: seg_task_id returned by gs_segment.'),
-        kind: z.enum(['image', 'animation', 'gs']).optional().describe('tasks (required when listing history) / import (required): image, animation, or gs.'),
-        task_id: z.string().min(1).optional().describe('tasks (optional single) / import / cancel (required): task_id.'),
-        wait_s: z.number().int().min(0).max(AI3D_MAX_WAIT_S).optional().describe(`gs_segment (min 10, default ${AI3D_SEGMENT_WAIT_S}) / tasks with task_id (default 0): max wait seconds.`),
-        cursor: z.number().int().min(0).optional().describe('tasks: page cursor (next_cursor).'),
-        count: z.number().int().min(1).max(AI3D_HISTORY_PAGE).optional().describe(`tasks: items per page, default ${AI3D_HISTORY_PAGE}.`),
-      },
-      run: async (a) => {
-        const { action, project_path, instance_id, image_path, precision, video_path, model, seg_task_id, kind, task_id, wait_s, cursor, count } = a;
-        if (action === 'submit_image') {
-          if (!image_path) throw Error('INVALID_ARGUMENTS(ai3d): image_path is required for action=submit_image');
-          return text(await d.callPlugin('ai3d_image_submit', { image_path, ...(precision ? { precision } : {}) }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS }));
-        }
-        if (action === 'submit_animation') {
-          if (!video_path) throw Error('INVALID_ARGUMENTS(ai3d): video_path is required for action=submit_animation');
-          return text(await d.callPlugin('ai3d_animation_submit', { video_path, ...(model ? { model } : {}) }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS }));
-        }
-        if (action === 'gs_segment') {
-          if (!video_path) throw Error('INVALID_ARGUMENTS(ai3d): video_path is required for action=gs_segment');
-          const ws = wait_s ?? AI3D_SEGMENT_WAIT_S;
-          if (ws < 10) throw Error('INVALID_ARGUMENTS(ai3d): wait_s must be >= 10 for action=gs_segment');
-          const got = await d.callPlugin('ai3d_gs_segment', { video_path, wait_s: ws }, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS + ws * 1000 });
-          segments.set(got.seg_task_id, { subject_uri: got.subject_uri, req_json: got.req_json });
-          return text({ seg_task_id: got.seg_task_id, subject_image_url: got.subject_image_url });
-        }
-        if (action === 'gs_submit') {
-          if (!seg_task_id) throw Error('INVALID_ARGUMENTS(ai3d): seg_task_id is required for action=gs_submit');
-          const seg = segments.get(seg_task_id);
-          if (!seg) throw Error(`UNKNOWN_SEGMENT: ${seg_task_id}; call ai3d(action="gs_segment") first`);
-          return text(await d.callPlugin('ai3d_gs_submit', seg, { ...(await homeWindow({ project_path, instance_id })), timeoutMs: AI3D_SUBMIT_TIMEOUT_MS }));
-        }
-        if (action === 'tasks') {
-          const win = await homeWindow({ project_path, instance_id });
-          if (task_id !== undefined) {
-            const ws = wait_s ?? 0;
-            return text({ ...(kind ? { kind } : {}), ...(await d.callPlugin('ai3d_task', { task_id, wait_s: ws }, { ...win, timeoutMs: ws * 1000 + 30000 })) });
-          }
-          if (wait_s !== undefined) throw Error('INVALID_ARGUMENTS: wait_s only applies together with task_id');
-          if (kind === undefined) throw Error('INVALID_ARGUMENTS: kind is required to list the history (image, animation or gs)');
-          return text(await d.callPlugin('ai3d_tasks', { kind, cursor, count }, win));
-        }
-        if (action === 'import') {
-          if (!task_id || !kind) throw Error('INVALID_ARGUMENTS(ai3d): task_id and kind are required for action=import');
-          return plugin('ai3d_import', AI3D_IMPORT_TIMEOUT_MS)({ project_path, instance_id, task_id, kind });
-        }
-        if (!task_id) throw Error('INVALID_ARGUMENTS(ai3d): task_id is required for action=cancel');
-        return text(await d.callPlugin('ai3d_cancel', { task_id }, await homeWindow({ project_path, instance_id })));
       },
     },
     {
@@ -2903,13 +2839,7 @@ export function createServer(deps = {}) {
           .optional(),
       },
       run: async ({ project_dir, objects, cameras }) => {
-        const real = (p) => {
-          try {
-            return fs.realpathSync(p);
-          } catch (_) {
-            return path.resolve(p);
-          }
-        };
+        const real = platform.pathIdentity;
         if ((await openPaths()).some((p) => real(p) === real(project_dir))) throw Error(`PROJECT_OPEN: ${project_dir} is open in an editor window, which would overwrite main.scene on its next save; save_project and project_close it first`);
         return text(setSceneLayers(project_dir, { objects, cameras }));
       },
@@ -3086,16 +3016,22 @@ export function createServer(deps = {}) {
     },
     {
       name: 'ai_vfx',
-      keywords: 'AI 生成 画面 特效 任务 导入 取消 ai vfx submit tasks import cancel',
-      description: `Library 「AI 生成 › 画面特效」 (9.8.3) pipeline: action=submit generates a full-screen visual effect from prompt and/or reference assets (≤10 images, 1 video ≤60 s, spends quota); action=tasks lists/waits (succeeded returns 6-frame preview_image_file); action=import imports as Surface Graph; action=cancel.`,
+      keywords: windowsVfxImportUnavailable ? 'AI 生成 画面 特效 任务 取消 ai vfx submit tasks cancel' : 'AI 生成 画面 特效 任务 导入 取消 ai vfx submit tasks import cancel',
+      description: windowsVfxImportUnavailable
+        ? 'Library 「AI 生成 › 画面特效」 pipeline: action=submit generates a full-screen visual effect from prompt and/or reference assets (≤10 images, 1 video ≤60 s, spends quota); action=tasks lists/waits (succeeded returns 6-frame preview_image_file); action=cancel.'
+        : `Library 「AI 生成 › 画面特效」 (9.8.3) pipeline: action=submit generates a full-screen visual effect from prompt and/or reference assets (≤10 images, 1 video ≤60 s, spends quota); action=tasks lists/waits (succeeded returns 6-frame preview_image_file); action=import imports as Surface Graph; action=cancel.`,
       shape: {
         ...target,
-        action: z.enum(['submit', 'tasks', 'import', 'cancel']).describe('Operation: submit, tasks, import, or cancel.'),
+        action: windowsVfxImportUnavailable
+          ? z.enum(['submit', 'tasks', 'cancel']).describe('Operation: submit, tasks, or cancel.')
+          : z.enum(['submit', 'tasks', 'import', 'cancel']).describe('Operation: submit, tasks, import, or cancel.'),
         prompt: z.string().optional().describe('submit: effect description.'),
         reference_images: z.array(absPath('参考图')).max(10).optional().describe('submit: reference images (PNG/JPG/JPEG).'),
         reference_video: absPath('参考视频').optional().describe('submit: reference video (MP4/MOV).'),
         duration_s: z.number().int().min(1).max(10).optional().describe('submit: duration in seconds, default 5.'),
-        task_id: z.string().min(1).optional().describe('tasks (optional single) / import / cancel (required): task_id.'),
+        task_id: z.string().min(1).optional().describe(windowsVfxImportUnavailable
+          ? 'tasks (optional single) / cancel (required): task_id.'
+          : 'tasks (optional single) / import / cancel (required): task_id.'),
         wait_s: z.number().int().min(0).max(AI_VFX_MAX_WAIT_S).optional().describe(`tasks with task_id: max wait seconds (max ${AI_VFX_MAX_WAIT_S}).`),
         offset: z.number().int().min(0).optional().describe('tasks: paging offset, default 0.'),
         count: z.number().int().min(1).max(20).optional().describe('tasks: items per page, default 20.'),
@@ -3121,6 +3057,7 @@ export function createServer(deps = {}) {
           return text(await d.callPlugin('ai_vfx_tasks', { offset, count }, { ...win, timeoutMs: 120000 }));
         }
         if (action === 'import') {
+          if (windowsVfxImportUnavailable) throw Error('AI_VFX_IMPORT_UNAVAILABLE_ON_WINDOWS: the editor did not confirm scene import; use tasks to inspect the generated preview');
           if (!task_id) throw Error('INVALID_ARGUMENTS(ai_vfx): task_id is required for action=import');
           return plugin('ai_vfx_import', 300000)({ project_path, instance_id, task_id });
         }
@@ -3351,7 +3288,7 @@ export function createServer(deps = {}) {
       run: plugin('graph_params', 30000),
     },
   ];
-  const own = new Map(tools.map((t) => [t.name, { ...t, schema: z.strictObject(t.shape) }]));
+  const own = new Map(tools.filter((t) => !unsupportedOwnTools.has(t.name)).map((t) => [t.name, { ...t, schema: z.strictObject(t.shape) }]));
 
   // Official tools listed unchanged whose calls are partly served here.
   const intercepted = {
@@ -3414,10 +3351,11 @@ export function createServer(deps = {}) {
     return failure(`${body.slice(0, OFFICIAL_ERROR_CHARS)}\n…（官方报错共 ${body.length} 字，已截断，全文在 ${file}）`);
   };
 
-  const listOfficialCached = async () => (await d.official.listTools()).filter((t) => !own.has(t.name) && !catalog.has(t.name));
+  const listOfficialCached = async () => (await d.official.listTools()).filter((t) => !unsupportedOwnTools.has(t.name) && !own.has(t.name) && !catalog.has(t.name));
   const findOfficial = async (name) => (await listOfficialCached()).find((t) => t.name === name);
 
   const callTool = async (name, args) => {
+    if (unsupportedOwnTools.has(name)) return unknownTool(name);
     const t = own.get(name);
     if (t) {
       const { args: cleanArgs } = normalizeIntention(args, { isOwn: true });

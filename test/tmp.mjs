@@ -12,6 +12,14 @@ export const tmpdir = (prefix) => fs.mkdtempSync(path.join(ROOT, prefix));
 // download registry) points at an empty folder before src/ modules read it: tests never see the
 // windows of an editor running on this machine.
 process.env.XIANGSU_MCP_PLUS_STATE = tmpdir('xs-state-');
-// A server process started by a test installs the editor plugin at startup; with no editor app it
-// fails instead of repointing the plugin of the 像塑 installed on this machine at the test checkout.
+// Model the Windows installation layout without any executable editor code. Both the user-data
+// directory and app root stay isolated: automatic installation fails at the absent Plugins folder,
+// never repointing the real editor's plugin at a test checkout.
 process.env.XIANGSU_APP = path.join(ROOT, 'no-editor.app');
+process.env.XIANGSU_USER_DATA = tmpdir('xs-user-data-');
+if (process.platform === 'win32') {
+  const resources = path.join(process.env.XIANGSU_APP, 'Resources');
+  fs.mkdirSync(resources, { recursive: true });
+  fs.writeFileSync(path.join(process.env.XIANGSU_APP, 'Douyin AR.exe'), 'not an executable');
+  fs.writeFileSync(path.join(resources, 'dyeh-version.json'), JSON.stringify({ version: '0.0.0' }));
+}

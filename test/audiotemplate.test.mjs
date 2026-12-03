@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import AdmZip from 'adm-zip';
 import { prepareAudioTemplate } from '../src/audiotemplate.mjs';
 import { createServer } from '../src/server.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const entry = (zip, file) => execFileSync('/usr/bin/unzip', ['-p', zip, file]);
+const entry = (zip, file) => new AdmZip(zip).readFile(file);
 const json = (zip, file) => JSON.parse(entry(zip, file));
 
 // This test covers the archive contract. Actual MP3 decoding and the native cloud reader are
@@ -114,11 +114,13 @@ test('missing or corrupted archived audio is rejected and no partial package is 
         }
         injected = true;
       }
-      execFileSync('/usr/bin/zip', ['-q', '-r', archive, '.'], { cwd: source });
+      const zip = new AdmZip();
+      zip.addLocalFolder(source);
+      zip.writeZip(archive);
     };
     await assert.rejects(prepareAudioTemplate({ audio_path: input, out_dir: destination }, {
       probe: async () => ({ codec: 'mp3', duration_s: 1, channels: 2, sample_rate: 44100 }), pack,
-    }), fault === 'missing' ? /filename not matched/ : /CONTENT_MISMATCH/);
+    }), /AUDIO_TEMPLATE_CONTENT_MISMATCH/);
     assert.equal(injected, true);
     assert.deepEqual(fs.readdirSync(destination), [], 'failed output was removed');
   }

@@ -258,7 +258,7 @@ test('menu_add reports the new top-level objects for builtin and package entries
   const b = await lib.menuAdd({ menu_id: 'SausageLips' });
   assert.deepEqual(calls.downloaded, ['SausageLips']);
   assert.deepEqual(b.added_objects, [{ name: '香肠嘴0', object_path: '面部拉伸/香肠嘴0' }]);
-  assert.deepEqual(b.package_folders, ['Assets/香肠嘴0']);
+  assert.deepEqual(b.package_folders, [path.join("Assets", "香肠嘴0")]);
 });
 
 test('menu_add refuses AICombine, unknown and no-op entries, and allows previously denied cloud AI entries', async () => {
@@ -414,9 +414,9 @@ test('object_remove deletes the object with undo and reports only resources it a
   const out = await lib.objectRemove({ object_path: '小屁桃_美型' });
   assert.deepEqual(calls.removed, [[['小屁桃_美型'], true]]);
   assert.equal(out.removed_object, '面部拉伸/小屁桃_美型');
-  assert.deepEqual(out.orphaned_resources, ['Assets/小屁桃_美型/韩系甜妹.algo', 'Assets/小屁桃_滤镜/小屁桃_滤镜/纹理/filter.png']);
-  assert.deepEqual(out.unused_paths, ['Assets/小屁桃_美型']);
-  assert.deepEqual(out.editor_only_paths, ['Assets/小屁桃_滤镜']);
+  assert.deepEqual(out.orphaned_resources, [path.join("Assets", "小屁桃_美型", "韩系甜妹.algo"), path.join("Assets", "小屁桃_滤镜", "小屁桃_滤镜", "纹理", "filter.png")]);
+  assert.deepEqual(out.unused_paths, [path.join("Assets", "小屁桃_美型")]);
+  assert.deepEqual(out.editor_only_paths, [path.join("Assets", "小屁桃_滤镜")]);
   assert.deepEqual(out.resources_deleted, []);
   assert.deepEqual(calls.deleted, []);
 });
@@ -424,8 +424,8 @@ test('object_remove deletes the object with undo and reports only resources it a
 test('object_remove can delete the orphaned package folder right away', async () => {
   const { lib, calls, resources } = setup();
   const out = await lib.objectRemove({ object_path: '面部拉伸/小屁桃_美型', delete_unused_resources: true });
-  assert.deepEqual(out.resources_deleted, ['Assets/小屁桃_美型']);
-  assert.deepEqual(calls.deleted, ['Assets/小屁桃_美型']);
+  assert.deepEqual(out.resources_deleted, [path.join("Assets", "小屁桃_美型")]);
+  assert.deepEqual(calls.deleted, [path.join("Assets", "小屁桃_美型")]);
   assert.ok(resources.every((r) => !r.assetPath.includes('小屁桃_美型')));
   assert.ok(resources.some((r) => r.guid === 'f-xpt-filter'), 'the editor-only folder is left for the next save to drop');
   assert.ok(resources.some((r) => r.guid === 'g-shared'));
@@ -443,8 +443,8 @@ test('object_remove keeps a package folder that still holds a resource another o
     return new Map([['main.scene', Buffer.from(text)]]);
   })(lib.mod('@orion/Business/Common/Scene').SceneModule.getEditingSceneService().sceneEditor._getCurrentMainSceneFileData);
   const out = await lib.objectRemove({ object_path: '小屁桃_美型', delete_unused_resources: true });
-  assert.deepEqual(out.unused_paths, ['Assets/小屁桃_美型/韩系甜妹.algo']);
-  assert.deepEqual(calls.deleted, ['Assets/小屁桃_美型/韩系甜妹.algo']);
+  assert.deepEqual(out.unused_paths, [path.join("Assets", "小屁桃_美型", "韩系甜妹.algo")]);
+  assert.deepEqual(calls.deleted, [path.join("Assets", "小屁桃_美型", "韩系甜妹.algo")]);
   assert.ok(resources.includes(shared));
 });
 
@@ -453,8 +453,8 @@ test('object_remove also cleans the package folder recorded when the object was 
   await lib.menuAdd({ menu_id: 'SausageLips' });
   const out = await lib.objectRemove({ object_path: '香肠嘴0', delete_unused_resources: true });
   assert.deepEqual(out.orphaned_resources, []);
-  assert.deepEqual(out.unused_paths, ['Assets/香肠嘴0']);
-  assert.deepEqual(calls.deleted, ['Assets/香肠嘴0']);
+  assert.deepEqual(out.unused_paths, [path.join("Assets", "香肠嘴0")]);
+  assert.deepEqual(calls.deleted, [path.join("Assets", "香肠嘴0")]);
   assert.ok(!resources.some((r) => r.assetPath.includes('香肠嘴0')));
   // the record is consumed: it is gone from the store, and removing another object does not touch other folders
   const { readImports } = require('../editor-plugin/features/common.cjs');
@@ -485,12 +485,12 @@ test('object_remove refuses render groups and ambiguous paths', async () => {
 
 test('resource_delete_unused refuses resources the scene still uses and paths outside Assets', async () => {
   const { lib, calls } = setup();
-  assert.throws(() => lib.resourceDeleteUnused({ paths: ['Assets/_DynamicAsset/1'] }), /RESOURCE_IN_USE: Assets\/_DynamicAsset\/1 \(Assets\/_DynamicAsset\/1\/共享.algo\)/);
+  assert.throws(() => lib.resourceDeleteUnused({ paths: ['Assets/_DynamicAsset/1'] }), { message: `RESOURCE_IN_USE: Assets/_DynamicAsset/1 (${path.join('Assets', '_DynamicAsset', '1', '共享.algo')})` });
   assert.throws(() => lib.resourceDeleteUnused({ paths: ['../elsewhere'] }), /OUTSIDE_ASSETS/);
   assert.throws(() => lib.resourceDeleteUnused({ paths: ['Assets/nope'] }), /RESOURCE_NOT_FOUND/);
   assert.deepEqual(calls.deleted, []);
   await lib.objectRemove({ object_path: '小屁桃_美型' });
-  assert.deepEqual(lib.resourceDeleteUnused({ paths: ['Assets/小屁桃_美型'] }), { deleted: ['Assets/小屁桃_美型'] });
+  assert.deepEqual(lib.resourceDeleteUnused({ paths: ['Assets/小屁桃_美型'] }), { deleted: [path.join("Assets", "小屁桃_美型")] });
 });
 
 test('dev_eval only runs while config.local.json enables devEval', async (t) => {

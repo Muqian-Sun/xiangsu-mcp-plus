@@ -124,7 +124,7 @@ class Runtime {
   // Reloads library.cjs (and through it the feature modules) when any of them changed on disk;
   // a broken edit keeps the previous version running.
   refreshLibrary() {
-    const files = [LIBRARY_PATH, ...fs.readdirSync(FEATURE_DIR).filter((f) => f.endsWith('.cjs')).map((f) => path.join(FEATURE_DIR, f))];
+    const files = [LIBRARY_PATH, path.join(__dirname, 'platform.cjs'), ...fs.readdirSync(FEATURE_DIR).filter((f) => f.endsWith('.cjs')).map((f) => path.join(FEATURE_DIR, f))];
     const mtime = Math.max(...files.map((f) => fs.statSync(f).mtimeMs));
     if (this.library && mtime === this.libraryMtime) return;
     delete require.cache[LIBRARY_PATH];

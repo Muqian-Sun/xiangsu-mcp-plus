@@ -7,18 +7,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { PNG } from 'pngjs';
-import { editorFfmpeg, ffmpeg as runFfmpeg } from './editorres.mjs';
+import { editorFfmpeg, editorFfprobe, ffmpeg as runFfmpeg } from './editorres.mjs';
+export { editorFfprobe } from './editorres.mjs';
 
-const run = promisify(execFile);
+const execute = promisify(execFile);
+const run = (file, args, options) => execute(file, args, { windowsHide: true, ...options });
 const VIDEO_EXT = /\.(mp4|mov|webm)$/i;
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac)$/i;
 
 export const isVideoPath = (p) => VIDEO_EXT.test(p);
 export const isAudioPath = (p) => AUDIO_EXT.test(p);
-
-export function editorFfprobe() {
-  return path.join(path.dirname(editorFfmpeg()), 'ffprobe');
-}
 
 async function ffprobeJson(file, { exec = run } = {}) {
   try {

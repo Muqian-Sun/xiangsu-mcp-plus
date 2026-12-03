@@ -15,6 +15,9 @@ const POLL_MS = 1000;
 const AUDIT_TIMEOUT_MS = 960000;
 // Picked: how long a history query may take before it counts as stuck.
 const HISTORY_TIMEOUT_MS = 30000;
+// Picked: the Windows editor created a task about 1.5 s after submit began but exposed no workflowId
+// in the immediate return. Wait briefly for the ID without starting a second generation.
+const SUBMIT_ID_TIMEOUT_MS = 10000;
 // Picked: how far back a task_id is looked up (pages of 20, the panel's own page size).
 const HISTORY_PAGES = 10;
 // Picked, as for AR 视频: six frames across the preview show the effect in one image.
@@ -154,9 +157,21 @@ const methods = {
       if (refused) throw Error(`AI_VFX_REFERENCE_REJECTED: ${refused}`);
       const before = new Set(mgr.taskRecordList.getValue().map((t) => t.attemptId));
       await mgr.submit('initial');
-      const task = mgr.currentTask.getValue();
+      let task = mgr.currentTask.getValue();
       if (!task || before.has(task.attemptId)) throw Error(`AI_VFX_SUBMIT_REFUSED: ${toasts.join('; ') || mgr.errorMessage.getValue() || 'the editor started no task'}`);
-      if (!task.workflowId) throw Error(`AI_VFX_SUBMIT_FAILED: ${task.errorMessage || mgr.errorMessage.getValue() || toasts.join('; ') || task.state}`);
+      const attemptId = task.attemptId;
+      const poll = this.aiVfxPollMs ?? POLL_MS;
+      const idUntil = Date.now() + (this.aiVfxSubmitIdTimeoutMs ?? SUBMIT_ID_TIMEOUT_MS);
+      while (!task.workflowId && !['failed', 'audit_failed', 'canceled'].includes(task.state) && attemptId != null && Date.now() + poll <= idUntil) {
+        await sleep(poll);
+        task = mgr.taskRecordList.getValue().find((t) => t.attemptId === attemptId && t.workflowId)
+          || mgr.taskRecordList.getValue().find((t) => t.attemptId === attemptId)
+          || task;
+      }
+      if (!task.workflowId) {
+        if (['failed', 'audit_failed', 'canceled'].includes(task.state)) throw Error(`AI_VFX_SUBMIT_FAILED: ${task.errorMessage || mgr.errorMessage.getValue() || toasts.join('; ') || task.state}`);
+        throw Error(`AI_VFX_SUBMIT_UNCONFIRMED: attempt_id=${String(attemptId)} state=${task.state}; check ai_vfx tasks before retrying`);
+      }
       mgr.leavePage();
       return { task_id: task.workflowId, name: task.name || null, prompt: text, duration_s: duration, references: refs.map(([type]) => type), quota: QUOTA_NOTE };
     } catch (e) {
@@ -217,7 +232,8 @@ const methods = {
     } finally {
       bus.off(TOAST, onToast);
     }
-    if (!ok) throw Error(`AI_VFX_IMPORT_FAILED: ${mgr.errorMessage.getValue() || toasts.filter((m) => m !== '画面特效已导入工程').join('; ') || 'the editor did not import it'}`);
+    const importedTask = mgr.taskRecordList.getValue().find((item) => item.workflowId === task_id);
+    if (!ok) throw Error(`AI_VFX_IMPORT_FAILED: ${importedTask?.importErrorMessage || mgr.errorMessage.getValue() || toasts.filter((m) => m !== '画面特效已导入工程').join('; ') || 'the editor did not import it'}`);
     const added = addedObjectEditors(before, sceneEditor);
     const packageFolders = packageRootsAdded(project, beforePaths);
     if (!added.length && !packageFolders.length) throw Error(`AI_VFX_IMPORT_NO_CHANGE: task ${task_id} reported imported but the scene and the project resources did not change`);

@@ -1,9 +1,9 @@
 {
   "name": "@muqian/xiangsu-mcp-plus",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "mcpName": "io.github.Muqian-Sun/xiangsu-mcp-plus",
   "type": "module",
-  "description": "Unofficial macOS MCP for Douyin AR (像塑): official MCP proxy, AI capabilities and generation, live parameters, managed scenes, compilation checks, deterministic playtesting, assets, audio and delivery. Adapted to editor 9.9.1. For learning and personal creation only.",
+  "description": "Unofficial macOS and Windows MCP for Douyin AR (像塑): official MCP proxy, AI capabilities and generation, live parameters, managed scenes, compilation checks, deterministic playtesting, assets, audio and delivery. Adapted to editor 10.0.0. For learning and personal creation only.",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -28,11 +28,14 @@
   "scripts": {
     "install-plugin": "node scripts/install.mjs",
     "test": "node --test test/*.test.mjs",
-    "check:package": "node scripts/check-package.mjs"
+    "check:package": "node scripts/check-package.mjs",
+    "check:windows": "node scripts/check-windows.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@napi-rs/canvas": "^1.1.1",
+    "adm-zip": "^0.6.1",
+    "image-size": "^2.2.0",
     "pngjs": "^7.0.0",
     "qrcode": "^1.5.4",
     "undici": "^7.30.2",
@@ -56,6 +59,7 @@
     "access": "public"
   },
   "devDependencies": {
+    "acorn": "^8.19.0",
     "jsdom": "^31.0.0"
   }
 }

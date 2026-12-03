@@ -70,10 +70,10 @@ test('a newer installed version is kept, an older one is replaced, force always 
   assert.equal(ensurePlugin({ pluginRoot, pkgRoot: fakePackage('1.9.0'), stateRoot }).action, 'kept');
   const newest = fakePackage('2.0.0');
   assert.equal(ensurePlugin({ pluginRoot, pkgRoot: newest, stateRoot }).action, 'installed');
-  assert.ok(entryCode(pluginRoot).includes(newest));
+  assert.ok(entryCode(pluginRoot).includes(JSON.stringify(path.join(newest, 'editor-plugin', 'runtime.cjs'))));
   const older = fakePackage('1.0.0');
   assert.equal(ensurePlugin({ pluginRoot, pkgRoot: older, stateRoot, force: true }).action, 'installed');
-  assert.ok(entryCode(pluginRoot).includes(older));
+  assert.ok(entryCode(pluginRoot).includes(JSON.stringify(path.join(older, 'editor-plugin', 'runtime.cjs'))));
 });
 
 test('an install whose code is gone is replaced', () => {
@@ -84,7 +84,7 @@ test('an install whose code is gone is replaced', () => {
   fs.rmSync(gone, { recursive: true });
   const pkgRoot = fakePackage('1.0.0');
   assert.equal(ensurePlugin({ pluginRoot, pkgRoot, stateRoot }).action, 'installed');
-  assert.ok(entryCode(pluginRoot).includes(pkgRoot));
+  assert.ok(entryCode(pluginRoot).includes(JSON.stringify(path.join(pkgRoot, 'editor-plugin', 'runtime.cjs'))));
 });
 
 test('a reinstalled legacy bridge is removed while retaining same or newer Plus code', () => {

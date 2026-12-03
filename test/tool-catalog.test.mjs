@@ -1,3 +1,4 @@
+import './tmp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DIRECT_TOOLS, isNativeDeferredClient, searchTools, withHiddenToolHints } from '../src/tool-catalog.mjs';

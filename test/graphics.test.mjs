@@ -51,7 +51,8 @@ test('text images fit the text, its outline and shadow, and draw fill, gradient 
 
   assert.throws(() => textCanvas({ text: 'A', font: FONT, size: 20, fill: 'red' }), /INVALID_COLOR\(text\.fill\): red/);
   assert.throws(() => checkColor('#12345', 'x'), /INVALID_COLOR/);
-  assert.throws(() => textCanvas({ text: 'A', font: '/nope.ttf', size: 20 }), /FONT_NOT_FOUND: \/nope\.ttf/);
+  const missingFont = path.join(tmpdir('xs-font-'), 'nope.ttf');
+  assert.throws(() => textCanvas({ text: 'A', font: missingFont, size: 20 }), error => error.message === `FONT_NOT_FOUND: ${missingFont} (an absolute path to an existing .ttf / .otf)`);
   assert.throws(() => textCanvas({ text: 'A', font: 'douyinti', size: 20 }), /FONT_NOT_FOUND: douyinti; built-in fonts: \(none: 像塑 not installed\?\)/);
 });
 

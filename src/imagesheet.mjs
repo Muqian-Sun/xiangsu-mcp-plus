@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { PNG } from 'pngjs';
 import { imageMetaFromPng } from './mediainfo.mjs';
+import { sniffImage } from './images.mjs';
 
 const MAX_ITEMS = 24;
 
@@ -65,9 +66,15 @@ export async function buildImageSheet({ items, columns, tile_height = 360, trim_
     let buf = item.buf;
     if (!buf) throw Error(`IMAGE_SHEET_ITEM_EMPTY: #${i}`);
     if (trim_alpha) {
-      const t = trimAlphaPng(buf);
-      buf = t.buf;
-      trimInfo.push({ index: i, label: item.label ?? null, ...t, buf: undefined });
+      if (sniffImage(buf) === 'image/png') {
+        const t = trimAlphaPng(buf);
+        buf = t.buf;
+        trimInfo.push({ index: i, label: item.label ?? null, ...t, buf: undefined });
+      } else {
+        const image = await loadImage(buf);
+        const size = { width: image.width, height: image.height };
+        trimInfo.push({ index: i, label: item.label ?? null, before: size, after: size, opaque_ratio: null, trimmed: false });
+      }
     }
     const img = await loadTile(buf, item.crop);
     prepared.push({ img, label: item.label });

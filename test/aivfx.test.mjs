@@ -89,7 +89,11 @@ class FakeVfx {
     this.taskRecordList.next([t, ...this.taskRecordList.getValue()]);
     this.currentTask.next(t);
     if (this.opts.fail) Object.assign(t, { state: 'failed', errorMessage: this.opts.fail });
-    else t.workflowId = 'wf-new';
+    else if (this.opts.deferWorkflowIdMs !== undefined) setTimeout(() => {
+      if (this.opts.replaceOnId) this.taskRecordList.next(this.taskRecordList.getValue().map((item) => item === t ? { ...t, workflowId: 'wf-new' } : item));
+      else t.workflowId = 'wf-new';
+    }, this.opts.deferWorkflowIdMs);
+    else if (!this.opts.neverWorkflowId) t.workflowId = 'wf-new';
   }
   async queryTaskList(reset) {
     this.calls.push(['query', reset]);
@@ -98,6 +102,12 @@ class FakeVfx {
   }
   async importCurrentResult() {
     this.calls.push(['import', this.selectedTask.getValue().workflowId]);
+    if (this.opts.importRecordFailure) {
+      const selected = this.selectedTask.getValue();
+      this.taskRecordList.next(this.taskRecordList.getValue().map((t) => t === selected ? { ...t, importErrorMessage: this.opts.importRecordFailure } : t));
+      this.toast('画面特效导入失败');
+      return false;
+    }
     if (this.opts.importFails) {
       this.errorMessage.next('导入失败：产物不可用');
       return false;
@@ -157,6 +167,25 @@ test('ai_vfx_submit fills the panel inputs, waits for the video audit, submits a
   assert.match(out.quota, /AI 模型使用次数/);
 });
 
+test('ai_vfx_submit waits for the same attempt ID and never submits again when the ID is late', async () => {
+  const delayed = setup({ deferWorkflowIdMs: 5, replaceOnId: true });
+  const accepted = await delayed.lib.aiVfxSubmit({ prompt: '蓝色几何光点' });
+  const unresolved = setup({ neverWorkflowId: true });
+  unresolved.lib.aiVfxSubmitIdTimeoutMs = 5;
+  const error = await unresolved.lib.aiVfxSubmit({ prompt: '蓝色几何光点' }).then(() => 'NO_ERROR', (e) => e.message);
+  assert.deepEqual({
+    task_id: accepted.task_id,
+    delayed_submits: delayed.mgr.calls.filter((call) => call[0] === 'submit').length,
+    unresolved_error: error,
+    unresolved_submits: unresolved.mgr.calls.filter((call) => call[0] === 'submit').length,
+  }, {
+    task_id: 'wf-new',
+    delayed_submits: 1,
+    unresolved_error: 'AI_VFX_SUBMIT_UNCONFIRMED: attempt_id=a5 state=generating; check ai_vfx tasks before retrying',
+    unresolved_submits: 1,
+  });
+});
+
 test('ai_vfx_submit refuses bad input before touching the panel and reports the editor refusals', async () => {
   const { lib, mgr, root } = setup();
   await assert.rejects(lib.aiVfxSubmit({}), /INPUT_REQUIRED/);
@@ -185,7 +214,7 @@ test('ai_vfx_tasks lists the history with a 6-frame strip of each finished previ
   const out = await lib.aiVfxTasks({});
   assert.equal(out.items[0].status, 'succeeded');
   assert.equal(out.items[0].output_type, 'full_frame');
-  assert.match(out.items[0].preview_image_file, /ai-vfx\/wf1\.jpg$/);
+  assert.equal(out.items[0].preview_image_file, path.join(process.env.XIANGSU_MCP_PLUS_STATE, 'ai-vfx', 'wf1.jpg'));
   assert.match(ffmpeg[0].join(' '), /fps=6\/6,scale=-2:320,tile=6x1/);
   assert.deepEqual([out.items[1].status, out.items[1].failure, out.items[1].preview_image_file], ['audit_failed', '审核失败，请修改描述或更换参考素材', undefined]);
   assert.deepEqual(out.limits.duration_s, { min: 1, max: 10, default: 5 });
@@ -204,6 +233,16 @@ test('ai_vfx_import imports one finished task through the panel and reports what
   assert.deepEqual(out.package_folders, [path.join('Assets', '画面特效')]);
   await assert.rejects(setup({ tasks: [{ ...task(), state: 'generating' }] }).lib.aiVfxImport({ task_id: 'wf1' }), /AI_VFX_NOT_READY: task wf1 is running/);
   await assert.rejects(setup({ tasks: [task()], importFails: true }).lib.aiVfxImport({ task_id: 'wf1' }), /AI_VFX_IMPORT_FAILED: 导入失败：产物不可用/);
+});
+
+test('ai_vfx_import preserves errors from the replaced native task record', async () => {
+  const original = { attemptId: 'a', workflowId: 'wf1', state: 'succeeded', artifact: { uri: 'x' } };
+  const { lib, mgr } = setup({ tasks: [original], importRecordFailure: 'native import diagnostic' });
+  await assert.rejects(lib.aiVfxImport({ task_id: 'wf1' }), /AI_VFX_IMPORT_FAILED: native import diagnostic/);
+  assert.notEqual(mgr.taskRecordList.getValue()[0], original);
+  assert.equal(mgr.taskRecordList.getValue()[0].importErrorMessage, 'native import diagnostic');
+  assert.equal(mgr.errorMessage.getValue(), '');
+  assert.deepEqual(mgr.calls.filter(c => c[0] === 'import'), [['import', 'wf1']]);
 });
 
 test('ai_vfx_cancel cancels a running task and says when the cancel is not confirmed yet', async () => {

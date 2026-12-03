@@ -4,27 +4,37 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import shared from './platform/shared.mjs';
 
-const run = promisify(execFile);
+const execute = promisify(execFile);
+const run = (file, args, options) => execute(file, args, { windowsHide: true, ...options });
 
-export const appRoot = () => process.env.XIANGSU_APP ?? '/Applications/Douyin AR.app';
-const builtin = (...parts) => path.join(appRoot(), 'Contents/Resources/BuiltinResource', ...parts);
+export const appRoot = shared.appRoot;
+export const builtin = (...parts) => path.join(shared.resourcesRoot(), 'BuiltinResource', ...parts);
 
 // The app ships one ffmpeg per architecture folder (arm64 on Apple silicon builds).
 export function editorFfmpeg() {
+  if (process.env.XIANGSU_FFMPEG) {
+    if (!path.isAbsolute(process.env.XIANGSU_FFMPEG) || !fs.existsSync(process.env.XIANGSU_FFMPEG)) throw Error(`EDITOR_FFMPEG_NOT_FOUND: ${process.env.XIANGSU_FFMPEG}`);
+    return process.env.XIANGSU_FFMPEG;
+  }
   const root = builtin('ffmpeg');
   if (!fs.existsSync(root)) throw Error(`EDITOR_FFMPEG_NOT_FOUND: ${root} (像塑 not installed?)`);
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const dirs = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, 'ffmpeg')));
+  const binary = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  if (fs.existsSync(path.join(root, binary))) return path.join(root, binary);
+  const dirs = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, binary)));
   const dir = dirs.includes(arch) ? arch : dirs.length === 1 ? dirs[0] : null;
   if (!dir) throw Error(`EDITOR_FFMPEG_NOT_FOUND: no ffmpeg for ${arch} under ${root} (found: ${dirs.join(', ') || 'none'})`);
-  return path.join(root, dir, 'ffmpeg');
+  return path.join(root, dir, binary);
 }
+
+export const editorFfprobe = () => path.join(path.dirname(editorFfmpeg()), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
 
 // The stream types (video / audio) of a media file, from the ffprobe next to the app's ffmpeg.
 export async function streamTypes(file, { exec = run } = {}) {
   try {
-    const { stdout } = await exec(path.join(path.dirname(editorFfmpeg()), 'ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]);
+    const { stdout } = await exec(editorFfprobe(), ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]);
     return stdout.split('\n').map((s) => s.trim()).filter(Boolean);
   } catch (e) {
     throw Error(`FFPROBE_FAILED: ${path.basename(file)}: ${String(e.stderr || e.message).trim().slice(0, 300)}`);

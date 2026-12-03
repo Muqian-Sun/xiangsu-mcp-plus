@@ -52,8 +52,8 @@ try {
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', work], root));
   const files = packed.files.map((f) => f.path);
   assert.equal(packed.version, pkg.version);
-  for (const file of ['src/server.mjs', 'install.sh', 'scripts/install.mjs', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
-  for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'install.sh', 'scripts/install.mjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
+  for (const file of ['src/server.mjs', 'scripts/install.mjs', 'install.sh', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'src/platform/windows.mjs', 'src/platform/windows.ps1', 'src/platform/macos.mjs', 'editor-plugin/platform.cjs', 'editor-plugin/features/archive.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
+  for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'scripts/install.mjs', 'install.sh', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
   report.tarball = path.join(work, packed.filename);
   report.file_count = files.length;
   checked('npm tarball contains runtime and release metadata, without local config or test files');
@@ -84,10 +84,24 @@ try {
       assert.equal(client.getServerVersion().version, pkg.version);
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name);
-      for (const name of ['editor_capabilities', 'graph_params', 'project_rename', 'managed_scene', 'compile_check', 'playthrough_test']) {
+      if (mode === 'flat') {
+        const baseline = read(path.join(root, 'test/fixtures/mac-10.0.0-contract.json'));
+        const actual = tools.map(({ name, inputSchema, outputSchema, annotations }) => ({ name, inputSchema, ...(outputSchema ? { outputSchema } : {}), ...(annotations ? { annotations } : {}) })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
+        const expected = process.platform === 'win32' ? structuredClone(baseline.tools.filter((tool) => tool.name !== 'project_rename')) : baseline.tools;
+        if (process.platform === 'win32') {
+          const vfx = expected.find((tool) => tool.name === 'ai_vfx');
+          assert.ok(vfx, 'Mac baseline must contain ai_vfx');
+          vfx.inputSchema.properties.action.enum = ['submit', 'tasks', 'cancel'];
+          vfx.inputSchema.properties.action.description = 'Operation: submit, tasks, or cancel.';
+          vfx.inputSchema.properties.task_id.description = 'tasks (optional single) / cancel (required): task_id.';
+        }
+        assert.deepEqual(actual, expected, 'Packed tools must preserve the supported editor-10.0.0 contracts');
+      }
+      for (const name of ['editor_capabilities', 'graph_params', 'managed_scene', 'compile_check', 'playthrough_test', ...(process.platform === 'win32' ? [] : ['project_rename'])]) {
         if (mode === 'flat') assert.ok(names.includes(name), `Missing ${name}`);
         else assert.equal((await json('tool_describe', { name })).name, name);
       }
+      if (process.platform === 'win32' && mode === 'flat') assert.ok(!names.includes('project_rename'), 'Windows must not advertise the unusable rename transaction');
       const { contents } = await client.readResource({ uri: 'xiangsu://capabilities' });
       assert.ok(contents.length > 0 && contents[0].text.length > 0);
       const status = await json('ext_status', {});
@@ -152,6 +166,13 @@ try {
   assert.equal(typeof Plugin.prototype.initPlugin, 'function');
   const { METHODS } = createRequire(import.meta.url)(path.join(upgraded.code, 'library.cjs'));
   for (const name of ['graph_params', 'managed_scene', 'compile_check', 'playthrough_run']) assert.equal(typeof METHODS[name], 'string', `Missing plugin method ${name}`);
+  // The editor copy needs its own pure-JS dependencies after the original npm tree is gone.
+  const stableRequire = createRequire(path.join(upgraded.code, 'library.cjs'));
+  for (const dependency of ['adm-zip', 'image-size']) assert.equal(path.relative(fs.realpathSync(upgraded.code), stableRequire.resolve(dependency)).split(path.sep)[0], 'node_modules', `Dependency escaped stable plugin: ${dependency}`);
+  const { readArchive } = stableRequire('./features/archive.cjs');
+  const zipFile = path.join(work, 'stable-archive.zip'), zip = new (stableRequire('adm-zip'))();
+  zip.addFile('中文 [01].txt', Buffer.from('stable plugin')); zip.writeZip(zipFile);
+  assert.equal(readArchive(zipFile).get('中文 [01].txt').toString(), 'stable plugin');
   report.plugin_code = upgraded.code;
   report.plugin_entry = pluginEntry(upgradeRoot);
   checked('generated plugin entry and new feature modules load after deleting both npx caches');

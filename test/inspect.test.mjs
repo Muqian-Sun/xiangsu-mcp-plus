@@ -10,6 +10,8 @@ import { createServer } from '../src/server.mjs';
 import { dropUnset, formatObjects, formatTree, pickInspect, resolveComponentRefs, resolveObject, resolveRefs, sceneObjects, unwrap } from '../src/inspect.mjs';
 import { loadScene } from '../src/scenefile.mjs';
 import { cropImage, framesDir, FRAMES_TTL_MS } from '../src/frames.mjs';
+import { createCanvas } from '@napi-rs/canvas';
+import { PNG } from 'pngjs';
 
 // Shape of the official get_scene (summary=false) result, trimmed.
 const SCENE = {
@@ -78,14 +80,18 @@ test('pickInspect filters components by type and properties by name fragment', (
   assert.deepEqual(ints.component_types, ['Transform', 'GanComponent']);
 });
 
-test('cropImage converts the fraction box to pixels in the height-width / y-x order sips expects', async () => {
-  const runs = [];
-  const exec = async (cmd, args) => (runs.push(args), args[0] === '-g' ? { stdout: 'pixelWidth: 400\npixelHeight: 800' } : { stdout: '' });
-  assert.deepEqual(await cropImage('/f.jpg', { x: 0.25, y: 0.1, width: 0.5, height: 0.25 }, { exec }), { width: 200, height: 200 });
-  assert.deepEqual(runs[1], ['-c', '200', '200', '--cropOffset', '80', '100', '/f.jpg', '--out', '/f.jpg']);
-  await cropImage('/f.jpg', { x: 0.9, y: 0.9, width: 0.5, height: 0.5 }, { exec });
-  assert.deepEqual(runs[3].slice(0, 6), ['-c', '80', '40', '--cropOffset', '720', '360']);
-  await assert.rejects(cropImage('/f.jpg', { x: 0, y: 0, width: 1, height: 1 }, { exec: async () => ({ stdout: '' }) }), /NOT_AN_IMAGE/);
+test('cropImage selects the requested pixels and clamps at the image edge', async () => {
+  const input = createCanvas(400,800), ctx = input.getContext('2d');
+  ctx.fillStyle='#ff0000'; ctx.fillRect(0,0,400,800);
+  ctx.fillStyle='#00ff00'; ctx.fillRect(100,80,200,200);
+  const file = path.join(tmpdir('xs-crop-'),'frame.png');
+  fs.writeFileSync(file,input.toBuffer('image/png'));
+  const cropped = await cropImage(file,{x:0.25,y:0.1,width:0.5,height:0.25});
+  const pixels = PNG.sync.read(fs.readFileSync(file));
+  fs.writeFileSync(file,input.toBuffer('image/png'));
+  const edge = await cropImage(file,{x:0.9,y:0.9,width:0.5,height:0.5});
+  const edgeImage = PNG.sync.read(fs.readFileSync(file));
+  assert.deepEqual([cropped,[pixels.width,pixels.height],[...pixels.data.subarray(0,4)],edge,[edgeImage.width,edgeImage.height]], [{width:200,height:200},[200,200],[0,255,0,255],{width:40,height:80},[40,80]]);
 });
 
 test('framesDir makes a fresh folder per call and removes ones past their lifetime', () => {

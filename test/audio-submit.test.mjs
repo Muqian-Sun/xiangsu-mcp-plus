@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import archive from '../src/archive.mjs';
 import { createRequire } from 'node:module';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -54,7 +54,7 @@ function fixture() {
   const directory = tmpdir('audio-submit-fixture-'), template = path.join(directory, 'template'), source = path.join(directory, 'source');
   fs.mkdirSync(template); fs.mkdirSync(source);
   fs.writeFileSync(path.join(template, 'NLETemplate.json'), '{"fixture":"paired runtime package"}');
-  const templateZip = path.join(directory, 'AudioTemplate.zip');execFileSync('/usr/bin/zip', ['-qr', templateZip, '.'], { cwd: template });
+  const templateZip = path.join(directory, 'AudioTemplate.zip');archive.writeArchive(template, templateZip);
   fs.writeFileSync(path.join(source, 'customInfo.json'), JSON.stringify({ draftType: 14, draftId: projectId }));
   fs.copyFileSync(templateZip, path.join(source, 'EcTemplate.zip'));
   const projectZip = path.join(directory, 'AudioProject.zip');
@@ -63,7 +63,7 @@ function fixture() {
   const manifestPath = path.join(directory, 'manifest.json');
   function repack() {
     if (fs.existsSync(projectZip)) fs.unlinkSync(projectZip);
-    execFileSync('/usr/bin/zip', ['-qr', projectZip, '.'], { cwd: source });
+    archive.writeArchive(source, projectZip);
     fs.writeFileSync(manifestPath, JSON.stringify({ name: '原创风铃', artwork_type: 14, compatibility_version: '17.8.0', template_zip: templateZip, project_zip: projectZip, packages: [templateZip, projectZip].map(file => ({ file, sha256: hash(fs.readFileSync(file)), bytes: fs.statSync(file).size })) }));
   }
   repack();
@@ -215,9 +215,11 @@ const submitArgs = p => ({ submission_id: p.submission_id, name: p.name, account
 test('submission state uses explicit, configured and default roots without writing to the user home during tests', () => {
   const previous = process.env.XIANGSU_MCP_PLUS_STATE;
   try {
-    process.env.XIANGSU_MCP_PLUS_STATE = '/tmp/configured-audio-state';
-    assert.equal(new AudioSubmissions().directory, '/tmp/configured-audio-state/audio-submissions');
-    assert.equal(new AudioSubmissions({ stateDir: '/tmp/explicit-audio-state' }).directory, '/tmp/explicit-audio-state/audio-submissions');
+    const configured = tmpdir('configured-audio-state-');
+    const explicit = tmpdir('explicit-audio-state-');
+    process.env.XIANGSU_MCP_PLUS_STATE = configured;
+    assert.equal(new AudioSubmissions().directory, path.join(configured, 'audio-submissions'));
+    assert.equal(new AudioSubmissions({ stateDir: explicit }).directory, path.join(explicit, 'audio-submissions'));
     delete process.env.XIANGSU_MCP_PLUS_STATE;
     assert.equal(new AudioSubmissions().directory, path.join(os.homedir(), '.xiangsu-mcp-plus/audio-submissions'));
   } finally { if (previous === undefined) delete process.env.XIANGSU_MCP_PLUS_STATE;else process.env.XIANGSU_MCP_PLUS_STATE = previous; }

@@ -2,30 +2,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { longFetch } from './longfetch.mjs';
+import { startTimes } from './platform/index.mjs';
+import shared from './platform/shared.mjs';
 
 const INSTANCE_DIR = path.join(process.env.XIANGSU_MCP_PLUS_STATE || path.join(os.homedir(), '.xiangsu-mcp-plus'), 'instances');
-
-// Start time (ms, truncated to the second) of each running pid; pids with no process are absent.
-function startTimes(pids) {
-  let out;
-  try {
-    out = execFileSync('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
-  } catch (e) {
-    if (e.status === 1 && !String(e.stdout).trim()) return new Map();
-    throw e;
-  }
-  const times = new Map();
-  for (const line of out.split('\n')) {
-    const m = line.match(/^\s*(\d+)\s+(.+?)\s*$/);
-    if (!m) continue;
-    const t = Date.parse(m[2]);
-    if (Number.isNaN(t)) throw Error(`PS_LSTART_UNPARSED: ${line}`);
-    times.set(Number(m[1]), t);
-  }
-  return times;
-}
 
 // A record left by a window that exited without cleaning up must not match whatever process reuses
 // its pid later, so the process has to have started no later than the plugin wrote the record.
@@ -63,7 +44,7 @@ const lastSeen = new Map();
 
 const realPath = (p) => {
   try {
-    return fs.realpathSync(p);
+    return shared.pathIdentity(fs.realpathSync(p));
   } catch {
     return null;
   }
@@ -87,7 +68,7 @@ export async function resolveInstance({ pid, projectPath } = {}) {
     if (live.length === 1) return live[0];
     throw Error(`AMBIGUOUS_INSTANCE: ${live.length} plugin instances; pass project_path`);
   }
-  const want = fs.realpathSync(projectPath);
+  const want = shared.pathIdentity(fs.realpathSync(projectPath));
   const known = live.find((s) => s.pid === lastSeen.get(want));
   if (known && (await projectOf(known).catch(() => null)) === want) return known;
   const answers = await Promise.allSettled(live.map(projectOf));

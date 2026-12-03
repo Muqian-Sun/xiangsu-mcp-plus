@@ -10,6 +10,8 @@ import { createServer } from '../src/server.mjs';
 import { prepareIcon, ICON_SIZE } from '../src/icons.mjs';
 import { sniffImage } from '../src/images.mjs';
 import { QrCodes } from '../src/qrcodes.mjs';
+import { createCanvas } from '@napi-rs/canvas';
+import { PNG } from 'pngjs';
 
 const require = createRequire(import.meta.url);
 const { Library, M } = require('../editor-plugin/library.cjs');
@@ -460,32 +462,19 @@ test('music lists a category, searches, and applies a track with a clip range', 
   await assert.rejects(lib.musicApply({ item: { id: 99, duration: 3 } }), /MUSIC_APPLY_FAILED/);
 });
 
-test('prepareIcon centre-crops to a square, scales to the icon size and cleans up on failure', async (t) => {
-  const src = path.join(tmpdir('xs-src-'), 'a.jpg');
-  fs.writeFileSync(src, 'x');
-  const runs = [];
-  const exec = async (cmd, args) => {
-    runs.push(args);
-    if (args[0] === '-g') return { stdout: 'pixelWidth: 444\n  pixelHeight: 354\n' };
-    fs.writeFileSync(args.at(-1), Buffer.from('89504e470d0a1a0a00', 'hex'));
-    return { stdout: '' };
-  };
-  const { png, dir } = await prepareIcon(src, { exec });
+test('prepareIcon centre-crops and scales real pixels on every platform', async (t) => {
+  const src = path.join(tmpdir('xs-src-'), 'a.png');
+  const input = createCanvas(400, 200), ctx = input.getContext('2d');
+  ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 400, 200);
+  ctx.fillStyle = '#00ff00'; ctx.fillRect(100, 0, 200, 200);
+  fs.writeFileSync(src, input.toBuffer('image/png'));
+  const { png, dir } = await prepareIcon(src);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  assert.deepEqual(runs[1].slice(0, 6), ['-s', 'format', 'png', '--cropToHeightWidth', '354', '354']);
-  assert.deepEqual(runs[2].slice(0, 3), ['-z', String(ICON_SIZE), String(ICON_SIZE)]);
-  assert.equal(sniffImage(fs.readFileSync(png)), 'image/png');
-  await assert.rejects(prepareIcon('relative.png', { exec }), /IMAGE_NOT_FOUND/);
-  await assert.rejects(prepareIcon(src, { exec: async () => ({ stdout: '' }) }), /NOT_AN_IMAGE/);
-  let failedDir;
-  const bad = async (cmd, args) => {
-    if (args[0] === '-g') return { stdout: 'pixelWidth: 10 pixelHeight: 10' };
-    failedDir = path.dirname(args.at(-1));
-    fs.writeFileSync(args.at(-1), 'not png');
-    return { stdout: '' };
-  };
-  await assert.rejects(prepareIcon(src, { exec: bad }), /ICON_CONVERT_FAILED/);
-  assert.equal(fs.existsSync(failedDir), false);
+  const bytes = fs.readFileSync(png), result = PNG.sync.read(bytes);
+  assert.deepEqual([ICON_SIZE, result.width, result.height, sniffImage(bytes), [...result.data.subarray(0,4)], [...result.data.subarray(-4)]], [360, 360, 360, 'image/png', [0,255,0,255], [0,255,0,255]]);
+  await assert.rejects(prepareIcon('relative.png'), /IMAGE_NOT_FOUND/);
+  fs.writeFileSync(src, 'not an image');
+  await assert.rejects(prepareIcon(src), /NOT_AN_IMAGE/);
 });
 
 async function connect(deps) {

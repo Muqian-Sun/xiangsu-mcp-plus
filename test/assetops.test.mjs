@@ -8,6 +8,7 @@ import { tmpdir } from './tmp.mjs';
 
 const require = createRequire(import.meta.url);
 const STATE_DIR = tmpdir('xs-assetops-state-');
+const PACKAGE_TMP = tmpdir('xs-package-');
 process.env.XIANGSU_MCP_PLUS_STATE = STATE_DIR;
 
 const { Library, M } = require('../editor-plugin/library.cjs');
@@ -166,10 +167,10 @@ test('asset reads, snapshots and package operations do not require resource writ
   assert.equal((await lib.assetProperties({ action: 'get', guid: 'guid-tex-1' })).guid, 'guid-tex-1');
   assert.deepEqual((await lib.projectSnapshot({ action: 'list' })).snapshots, []);
   assert.equal((await lib.projectSnapshot({ action: 'create' })).commit_id, 'commit-1');
-  assert.equal((await lib.assetPackage({ action: 'import_package', path: '/tmp/sample.ehpackage' })).result.imported, true);
+  assert.equal((await lib.assetPackage({ action: 'import_package', path: path.join(PACKAGE_TMP, "sample.ehpackage") })).result.imported, true);
   assert.equal((await lib.assetPackage({ action: 'create_prefab', guid: 'so-1' })).result.prefabGuid, 'prefab-so-1');
   assert.equal((await lib.assetPackage({ action: 'instantiate_prefab', guid: 'prefab-so-1' })).result.instanceGuid, 'inst-prefab-so-1');
-  assert.equal((await lib.assetPackage({ action: 'export_package', guids: ['so-1'], name: 'sample', out_dir: '/tmp' })).result.packagePath, '/tmp/sample.ehpackage');
+  assert.equal((await lib.assetPackage({ action: 'export_package', guids: ['so-1'], name: 'sample', out_dir: PACKAGE_TMP })).result.packagePath, path.join(PACKAGE_TMP, "sample.ehpackage"));
   await assert.rejects(lib.assetProperties({ action: 'set', guid: 'guid-tex-1', properties: { sRGB: false } }), /INCOMPATIBLE_EDITOR: missing .*setAsset/);
   assert.equal(calls.some(c => c[0] === 'setAsset'), false);
 });
@@ -178,7 +179,7 @@ test('snapshot listing and package export do not load the command manager', asyn
   const { lib, modules } = createSetup();
   delete modules[M.ehCommandManager];
   assert.deepEqual((await lib.projectSnapshot({ action: 'list' })).snapshots, []);
-  assert.equal((await lib.assetPackage({ action: 'export_package', guids: ['so-1'], name: 'sample', out_dir: '/tmp' })).result.packagePath, '/tmp/sample.ehpackage');
+  assert.equal((await lib.assetPackage({ action: 'export_package', guids: ['so-1'], name: 'sample', out_dir: PACKAGE_TMP })).result.packagePath, path.join(PACKAGE_TMP, "sample.ehpackage"));
   await assert.rejects(lib.projectSnapshot({ action: 'create' }), /INCOMPATIBLE_EDITOR/);
 });
 
@@ -414,9 +415,9 @@ test('projectSnapshot create, list, restore, delete lifecycle and cross-project 
 test('assetPackage handles import_package, create_prefab, instantiate_prefab, and export_package with errorCode', async () => {
   const { lib, calls } = createSetup();
 
-  const imp = await lib.assetPackage({ action: 'import_package', path: '/tmp/foo.ehpackage' });
+  const imp = await lib.assetPackage({ action: 'import_package', path: path.join(PACKAGE_TMP, "foo.ehpackage") });
   assert.equal(imp.action, 'import_package');
-  assert.deepEqual(calls.at(-1), ['addPackage', '/tmp/foo.ehpackage']);
+  assert.deepEqual(calls.at(-1), ['addPackage', path.join(PACKAGE_TMP, "foo.ehpackage")]);
 
   const pref = await lib.assetPackage({ action: 'create_prefab', guid: 'so-1' });
   assert.equal(pref.action, 'create_prefab');
@@ -430,11 +431,11 @@ test('assetPackage handles import_package, create_prefab, instantiate_prefab, an
     action: 'export_package',
     guids: ['so-1', 'so-2'],
     name: 'MyBundle',
-    out_dir: '/tmp/out',
+    out_dir: path.join(PACKAGE_TMP, "out"),
   });
   assert.equal(exp.action, 'export_package');
-  assert.equal(exp.result.packagePath, '/tmp/out/MyBundle.ehpackage');
-  assert.deepEqual(calls.at(-1), ['exportAsPrefabsPkg', ['so-1', 'so-2'], 'MyBundle', '/tmp/out']);
+  assert.equal(exp.result.packagePath, path.join(PACKAGE_TMP, "out", "MyBundle.ehpackage"));
+  assert.deepEqual(calls.at(-1), ['exportAsPrefabsPkg', ['so-1', 'so-2'], 'MyBundle', path.join(PACKAGE_TMP, "out")]);
 
   // Missing scene object fails closed
   await assert.rejects(
@@ -442,7 +443,7 @@ test('assetPackage handles import_package, create_prefab, instantiate_prefab, an
       action: 'export_package',
       guids: ['so-1', 'so-missing'],
       name: 'MyBundle',
-      out_dir: '/tmp/out',
+      out_dir: path.join(PACKAGE_TMP, "out"),
     }),
     /SCENE_OBJECT_NOT_FOUND: so-missing/,
   );
@@ -454,7 +455,7 @@ test('assetPackage handles import_package, create_prefab, instantiate_prefab, an
       action: 'export_package',
       guids: ['so-1'],
       name: 'MyBundle',
-      out_dir: '/tmp/out',
+      out_dir: path.join(PACKAGE_TMP, "out"),
     }),
     /EXPORT_PACKAGE_FAILED: errorCode=10042/,
   );

@@ -272,7 +272,7 @@ test('square apply goes through the asset library call of each kind and waits fo
   assert.deepEqual(makeup.added_objects.map((o) => o.name), ['AI 美妆_rest', 'AI 美妆_lip']);
   const gan = await lib.apply({ item: CARDS.gan });
   assert.deepEqual(calls.applied[2][1].uriInfos, [{ uri: '' }]);
-  assert.deepEqual({ added: gan.added_objects.map((o) => o.name), folders: gan.package_folders }, { added: ['粉色公主纱裙'], folders: ['Assets/粉色公主纱裙'] });
+  assert.deepEqual({ added: gan.added_objects.map((o) => o.name), folders: gan.package_folders }, { added: ['粉色公主纱裙'], folders: [path.join("Assets", "粉色公主纱裙")] });
   await lib.apply({ item: CARDS.fg });
   await lib.apply({ item: CARDS.faceGif });
   await lib.apply({ item: CARDS.filter });
@@ -283,17 +283,17 @@ test('square apply goes through the asset library call of each kind and waits fo
   ]);
   const pkg = await lib.apply({ item: CARDS.pkg });
   assert.deepEqual(calls.applied.at(-1), ['applyNormalAsset', '904', true]);
-  assert.deepEqual({ kind: pkg.kind, added: pkg.added_objects.map((o) => o.name), folders: pkg.package_folders }, { kind: 'package', added: ['可爱软质猫脸'], folders: ['Assets/可爱软质猫脸'] });
+  assert.deepEqual({ kind: pkg.kind, added: pkg.added_objects.map((o) => o.name), folders: pkg.package_folders }, { kind: 'package', added: ['可爱软质猫脸'], folders: [path.join("Assets", "可爱软质猫脸")] });
   const pkgOnly = await lib.apply({ item: CARDS.pkg, auto_instantiate: false });
   assert.deepEqual(calls.applied.at(-1), ['applyNormalAsset', '904', false]);
-  assert.deepEqual({ added: pkgOnly.added_objects, auto: pkgOnly.auto_instantiated, folders: pkgOnly.package_folders }, { added: [], auto: false, folders: ['Assets/可爱软质猫脸 (1)'] });
+  assert.deepEqual({ added: pkgOnly.added_objects, auto: pkgOnly.auto_instantiated, folders: pkgOnly.package_folders }, { added: [], auto: false, folders: [path.join("Assets", "可爱软质猫脸 (1)")] });
 });
 
 test('square apply records what it added so object_remove can clean up after it', async () => {
   const { lib, projectDir } = setup();
   await lib.apply({ item: CARDS.gan });
   const rec = Object.values(readImports(projectDir));
-  assert.deepEqual(rec, [{ name: '粉色公主纱裙', package_folders: ['Assets/粉色公主纱裙'] }]);
+  assert.deepEqual(rec, [{ name: '粉色公主纱裙', package_folders: [path.join("Assets", "粉色公主纱裙")] }]);
 });
 
 test('square apply handles ai_video and ai_3d Ehpackage, or fails closed when non-Ehpackage', async () => {

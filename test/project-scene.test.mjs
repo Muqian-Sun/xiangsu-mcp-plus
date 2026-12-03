@@ -165,6 +165,36 @@ test('rename validates arguments, receipt identity, paths and final state', asyn
   assert.match((await broken.lib.projectRename(broken.args)).error, /RENAME_COMMIT_MISMATCH/);
 });
 
+test('rename malformed native receipts identify the stage and raw type without continuing', async () => {
+  const observed = [];
+  for (const [value, type] of [[undefined, 'undefined'], [{ state: 'prepared' }, 'object'], [[], 'array']]) {
+    const s = renameSetup({ prepareProjectRename: () => value });
+    const result = await s.lib.projectRename(s.args);
+    observed.push({ stage: `prepare ${type}`, success: result.success, state: result.state, error: result.error, prepare_receipt: result.prepare_receipt ?? null, calls: s.calls.map(call => call[0]), old_exists: fs.existsSync(s.oldPath), new_exists: fs.existsSync(s.newPath) });
+  }
+  const identity = renameSetup({ prepareProjectRename: () => ({ success: true, operationId: 'wrong', state: 'prepared' }) });
+  const invalid = await identity.lib.projectRename(identity.args);
+  observed.push({ stage: 'prepare identity', success: invalid.success, state: invalid.state, error: invalid.error, prepare_receipt: invalid.prepare_receipt ?? null, calls: identity.calls.map(call => call[0]), old_exists: fs.existsSync(identity.oldPath), new_exists: fs.existsSync(identity.newPath) });
+  const commit = renameSetup({ commitProjectRename: () => undefined });
+  const committed = await commit.lib.projectRename(commit.args);
+  observed.push({ stage: 'commit', success: committed.success, state: committed.state, error: committed.error, prepare_receipt: committed.prepare_receipt?.state ?? null, calls: commit.calls.map(call => call[0]), old_exists: fs.existsSync(commit.oldPath), new_exists: fs.existsSync(commit.newPath) });
+  for (const [action, method] of [['status', 'getProjectRenameStatus'], ['commit', 'commitProjectRename'], ['rollback', 'rollbackProjectRename']]) {
+    const s = setup({ [method]: () => undefined });
+    const error = await s.lib.projectRename({ action, operation_id: ID }).then(() => 'NO_ERROR', e => e.message);
+    observed.push({ stage: action, error, calls: s.calls.map(call => call[0]) });
+  }
+  assert.deepEqual(observed, [
+    { stage: 'prepare undefined', success: false, state: 'unknown', error: 'INVALID_NATIVE_RESPONSE(prepare): missing success boolean; received undefined', prepare_receipt: null, calls: ['prepareProjectRename'], old_exists: true, new_exists: false },
+    { stage: 'prepare object', success: false, state: 'unknown', error: 'INVALID_NATIVE_RESPONSE(prepare): missing success boolean; received object', prepare_receipt: null, calls: ['prepareProjectRename'], old_exists: true, new_exists: false },
+    { stage: 'prepare array', success: false, state: 'unknown', error: 'INVALID_NATIVE_RESPONSE(prepare): missing success boolean; received array', prepare_receipt: null, calls: ['prepareProjectRename'], old_exists: true, new_exists: false },
+    { stage: 'prepare identity', success: false, state: 'unknown', error: 'INVALID_RENAME_RESPONSE(prepare): operation identity or state mismatch', prepare_receipt: null, calls: ['prepareProjectRename'], old_exists: true, new_exists: false },
+    { stage: 'commit', success: false, state: 'unknown', error: 'INVALID_NATIVE_RESPONSE(commit): missing success boolean; received undefined', prepare_receipt: 'prepared', calls: ['prepareProjectRename', 'commitProjectRename'], old_exists: false, new_exists: true },
+    { stage: 'status', error: 'INVALID_NATIVE_RESPONSE(status): missing success boolean; received undefined', calls: ['getProjectRenameStatus'] },
+    { stage: 'commit', error: 'INVALID_NATIVE_RESPONSE(commit): missing success boolean; received undefined', calls: ['commitProjectRename'] },
+    { stage: 'rollback', error: 'INVALID_NATIVE_RESPONSE(rollback): missing success boolean; received undefined', calls: ['rollbackProjectRename'] },
+  ]);
+});
+
 test('rename recovery routes native status commit rollback and preserves not_found', async () => {
   const missing = { success: false, operationId: ID, state: 'not_found' };
   const s = setup({
@@ -180,7 +210,7 @@ test('rename recovery routes native status commit rollback and preserves not_fou
 
 async function connect(plugin, deps = {}) {
   const calls = [];
-  const server = createServer({ official: { status: () => ({ connected: true }), listTools: async () => [], callJson: async () => ({ instances: [{ instance_id: '2', project_path: '/active' }] }) }, listInstances: () => [{ pid: 7 }], callPlugin: async (...args) => { calls.push(args); return plugin(...args); }, ...deps });
+  const server = createServer({ platform: 'darwin', official: { status: () => ({ connected: true }), listTools: async () => [], callJson: async () => ({ instances: [{ instance_id: '2', project_path: '/active' }] }) }, listInstances: () => [{ pid: 7 }], callPlugin: async (...args) => { calls.push(args); return plugin(...args); }, ...deps });
   const client = new Client({ name: 'test', version: '0' });
   const [a,b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

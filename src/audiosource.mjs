@@ -1,15 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import archive from './archive.mjs';
 import { PNG } from 'pngjs';
 import { probeAudio, probeVideo } from './mediainfo.mjs';
 
-const run = promisify(execFile);
 const EXTENSIONS = { audio: '.mp3', icon: '.png', showcase: '.mp4', template: '.zip', project: '.zip' };
 
-export async function validateAudioSourceAsset({ file_path, kind = 'audio' }, { audioProbe = probeAudio, videoProbe = probeVideo, exec = run } = {}) {
+export async function validateAudioSourceAsset({ file_path, kind = 'audio' }, { audioProbe = probeAudio, videoProbe = probeVideo } = {}) {
   if (!Object.hasOwn(EXTENSIONS, kind)) throw Error(`AUDIO_SOURCE_INVALID_ASSET_KIND: ${kind}`);
   if (!path.isAbsolute(file_path || '')) throw Error('AUDIO_SOURCE_FILE_PATH_NOT_ABSOLUTE');
   if (!fs.existsSync(file_path) || !fs.statSync(file_path).isFile()) throw Error(`AUDIO_SOURCE_FILE_NOT_FOUND: ${file_path}`);
@@ -30,7 +28,7 @@ export async function validateAudioSourceAsset({ file_path, kind = 'audio' }, { 
     if (!meta.has_audio) throw Error('AUDIO_SOURCE_SHOWCASE_NEEDS_AUDIO');
     return { bytes, ...meta };
   }
-  await exec('/usr/bin/unzip', ['-t', file_path]);
+  archive.readArchive(file_path);
   return { bytes, zip_integrity: true, source_sdk_reopen: 'not_run' };
 }
 
