@@ -3592,6 +3592,24 @@
       }
     },
     {
+      "name": "pipeline_sync_cookie",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_path": {
+            "description": "Target project path (omit when only one window is open).",
+            "type": "string"
+          },
+          "instance_id": {
+            "description": "Official instance_id (alternative to project_path).",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "pipeline_work",
       "inputSchema": {
         "type": "object",
@@ -6476,6 +6494,7 @@
     "my_innovation_status": "myInnovationStatus",
     "douyin_hot_list": "douyinHotList",
     "douyin_hot_detail": "douyinHotDetail",
+    "pipeline_sync_cookie": "syncOpsCookie",
     "effect_detail": "effectDetail",
     "effect_videos": "effectVideos",
     "effect_search": "effectSearch",

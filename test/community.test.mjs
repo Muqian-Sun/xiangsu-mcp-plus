@@ -1953,3 +1953,81 @@ test('douyin_hot_detail counts the effects the site already has, and answers nul
   const e = await none.lib.douyinHotDetail({ hot_id: '2734604', t: 3, v: '20261109162000' });
   assert.deepEqual([e.effects, e.effects_leveled, e.effects_text], [null, null, null]);
 });
+
+test('pipeline_sync_cookie reads editor CookieManager, verifies live, writes 0600 atomically without leaking cookie text', async (t) => {
+  const dir = tmpdir('xs-cookie-');
+  const outFile = path.join(dir, 'nested', 'cookie');
+  const sidGuard = 'guard_tok%7C1770000000%7C5184000%7CTue%2C%2002-Jun-2026%2000%3A00%3A00%20GMT';
+  const rawCookie = `ttwid=t123; sessionid_ss=secret_session_xyz987; sid_guard=${sidGuard}`;
+
+  // 1. Positive path via XIANGSU_OPS_COOKIE_FILE env override + live verify code=0
+  const prevEnv = process.env.XIANGSU_OPS_COOKIE_FILE;
+  process.env.XIANGSU_OPS_COOKIE_FILE = outFile;
+  t.after(() => {
+    if (prevEnv === undefined) delete process.env.XIANGSU_OPS_COOKIE_FILE;
+    else process.env.XIANGSU_OPS_COOKIE_FILE = prevEnv;
+  });
+
+  const okCtx = setup({ 'GET /cam_api/designer/v1/base': ok(JSON.parse(DESIGNER_ROUTES['GET /cam_api/designer/v1/base']).data) });
+  const orionMod = okCtx.lib.mod(M.orionui);
+  orionMod.CookieManager = class {
+    async getCookie(url) {
+      okCtx.cookieUrls.push(url);
+      return `${rawCookie}\n`;
+    }
+  };
+  const res = await okCtx.lib.syncOpsCookie();
+  assert.equal(okCtx.to('/cam_api/designer/v1/base').length, 1);
+  assert.equal(okCtx.to('/cam_api/designer/v1/base')[0].headers.cookie, rawCookie);
+  assert.equal(res.ok, true);
+  assert.equal(res.verified, true);
+  assert.equal(res.saved_to, outFile);
+  assert.equal(res.expires_at, '2026-04-03T02:40:00.000Z');
+  assert.equal(res.expires_at_bj, '2026/04/03 10:40');
+  assert.ok(!JSON.stringify(res).includes('secret_session_xyz987'), 'raw cookie leaked in return object');
+  assert.equal(fs.readFileSync(outFile, 'utf8'), `${rawCookie}\n`);
+  if (process.platform !== 'win32') {
+    assert.equal((fs.statSync(outFile).mode & 0o777).toString(8).padStart(4, '0'), '0600');
+  }
+
+  // 2. Negative: missing sessionid / empty cookie fails before hitting network and does not create target file
+  const missingFile = path.join(dir, 'should-not-exist');
+  const emptyCtx = setup({ 'GET /cam_api/designer/v1/base': ok({}) });
+  emptyCtx.lib.opsCookieFile = missingFile;
+  emptyCtx.lib.mod(M.orionui).CookieManager = class {
+    async getCookie() {
+      return 'ttwid=only_visitor_no_session';
+    }
+  };
+  await assert.rejects(emptyCtx.lib.syncOpsCookie(), /COOKIE_MISSING_SESSION/);
+  assert.equal(emptyCtx.to('/cam_api/designer/v1/base').length, 0);
+  assert.equal(fs.existsSync(missingFile), false);
+
+  // 3. Negative: expired cookie (code=1003) rejects and leaves previous valid cookie file intact
+  const expiredCtx = setup({ 'GET /cam_api/designer/v1/base': JSON.stringify({ code: 1003, message: '用户未登录' }) });
+  expiredCtx.lib.opsCookieFile = outFile;
+  expiredCtx.lib.mod(M.orionui).CookieManager = class {
+    async getCookie() {
+      return 'sessionid_ss=expired_abc999';
+    }
+  };
+  await assert.rejects(expiredCtx.lib.syncOpsCookie(), /GET_DESIGNER_BASE_FAILED: code=1003/);
+  assert.equal(fs.readFileSync(outFile, 'utf8'), `${rawCookie}\n`);
+
+  // 4. MCP routing & compact tool_search discovery
+  const calls = [];
+  const client = await connect({
+    flatTools: false,
+    listInstances: () => [{ pid: 42 }],
+    callPlugin: async (method, params, opts) => {
+      calls.push({ method, params, opts });
+      return { ok: true, verified: true, saved_to: outFile, expires_at: res.expires_at, expires_at_bj: res.expires_at_bj };
+    },
+  });
+  const found = JSON.parse((await client.callTool({ name: 'tool_search', arguments: { query: '同步登录' } })).content[0].text);
+  assert.ok(found.tools.some((t) => t.name === 'pipeline_sync_cookie'), 'tool_search did not find pipeline_sync_cookie');
+  const synced = JSON.parse((await client.callTool({ name: 'tool_call', arguments: { name: 'pipeline_sync_cookie', arguments: {} } })).content[0].text);
+  assert.equal(synced.ok, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { method: 'pipeline_sync_cookie', params: {}, opts: { pid: 42 } });
+});
