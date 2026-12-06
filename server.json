@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Muqian-Sun/xiangsu-mcp-plus",
   "title": "像塑 MCP Plus",
-  "description": "Unofficial macOS and Windows MCP for Douyin AR: AI, scenes, compilation and playtesting. For learning only.",
+  "description": "Unofficial macOS/Windows MCP for Douyin AR: AI, scenes, compilation & playtesting. Learning only.",
   "repository": {
     "url": "https://github.com/Muqian-Sun/xiangsu-mcp-plus",
     "source": "github"
