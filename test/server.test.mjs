@@ -94,6 +94,7 @@ const OWN = [
   'object_remove',
   'pick_samples',
   'pipeline_refresh',
+  'pipeline_sync_cookie',
   'pipeline_work',
   'pipeline_works',
   'playthrough_test',

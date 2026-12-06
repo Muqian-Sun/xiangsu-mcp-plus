@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.11.1（2026-12-06）
+
+- 新增跨平台 `pipeline_sync_cookie` 工具：在已打开的像塑 10.0.0 工程窗口内直接读取 `CookieManager` 登录态、实连 `/cam_api/designer/v1/base` 验活并原子写入 `~/.config/xiangsu-ops/cookie`（非 Windows 自动设 `0600` 权限，仅返回到期时间，绝不暴露 Cookie 原文）。
+- 在精简工具目录中补充「登录态 / 同步登录 / cookie / 凭据 / 凭证」中文检索同义词映射。
+
 ## 0.11.0（2026-12-04）
 
 - Windows 同步 Mac 10.0.0 能力契约，保留原生路径、进程、窗口、媒体和安装适配。

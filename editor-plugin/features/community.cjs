@@ -3,6 +3,9 @@
 // rank boards of the 像塑 mobile app, which share the editor's backend; plus binding tasks and
 // inspirations to a project the way the editor does. Requests go out like the home window's activity
 // center sends them: the editor's login cookie plus its signing headers.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { M } = require('./common.cjs');
 
 // The activity center marks every task as an effect activity and rewrites task_type; the task detail
@@ -154,6 +157,57 @@ async function send(lib, what, path, { query = {}, json, form, multipart, timeou
     throw Error(`${what}_FAILED: response is not JSON`);
   }
   return { code: String(out.code), message: out.message || '', data: out.data };
+}
+
+function parseSidGuardExpiry(cookieText) {
+  const m = /(?:^|;\s*)sid_guard=([^;]+)/.exec(cookieText);
+  if (!m) return null;
+  try {
+    const [, issued, maxAge] = decodeURIComponent(m[1]).split('|');
+    if (!issued || !maxAge) return null;
+    const ms = (Number(issued) + Number(maxAge)) * 1000;
+    if (!Number.isFinite(ms) || ms <= 0) return null;
+    const d = new Date(ms);
+    return {
+      iso: d.toISOString(),
+      bjText: new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(d),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeCookieAtomically(outFile, cookieHeader) {
+  const dir = path.dirname(outFile);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch (_) {}
+  }
+  const tmpFile = `${outFile}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpFile, `${cookieHeader}\n`, { encoding: 'utf8', mode: 0o600 });
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(tmpFile, 0o600);
+      } catch (_) {}
+    }
+    fs.renameSync(tmpFile, outFile);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch (_) {}
+    throw e;
+  }
 }
 
 function slimInspiration(i) {
@@ -1265,6 +1319,29 @@ const methods = {
     for (const i of items) by_state[i.task_state] = (by_state[i.task_state] || 0) + 1;
     return { tasks_checked: received.length, summary: { by_state, off_theme: items.filter((i) => i.off_theme).length }, items };
   },
+
+  // Read the editor's current Douyin login cookie, verify it live against /cam_api/designer/v1/base,
+  // write it atomically to ~/.config/xiangsu-ops/cookie (0600 on non-Windows), and return metadata only.
+  async syncOpsCookie() {
+    this.ensureCompatible('community');
+    const base = this.mod(M.urls).Domain.kBackendApiURL;
+    const raw = await new (this.mod(M.orionui).CookieManager)().getCookie(base);
+    const cookie = typeof raw === 'string' ? raw.replace(/[\r\n]+/g, ' ').trim() : '';
+    if (!cookie || !/(?:^|;\s*)(?:sessionid_ss|sessionid)=[^;]+/.test(cookie)) {
+      throw Error('COOKIE_MISSING_SESSION: 像塑编辑器当前未登录（缺少 sessionid_ss），请先在像塑桌面端登录账号后重试');
+    }
+    await request(this, 'GET_DESIGNER_BASE', '/cam_api/designer/v1/base', { sessionCookie: cookie });
+    const outFile = this.opsCookieFile || process.env.XIANGSU_OPS_COOKIE_FILE || path.join(os.homedir(), '.config', 'xiangsu-ops', 'cookie');
+    writeCookieAtomically(outFile, cookie);
+    const exp = parseSidGuardExpiry(cookie);
+    return {
+      ok: true,
+      verified: true,
+      saved_to: outFile,
+      expires_at: exp ? exp.iso : null,
+      expires_at_bj: exp ? exp.bjText : null,
+    };
+  },
 };
 
 const METHODS = {
@@ -1299,6 +1376,7 @@ const METHODS = {
   my_innovation_status: 'myInnovationStatus',
   douyin_hot_list: 'douyinHotList',
   douyin_hot_detail: 'douyinHotDetail',
+  pipeline_sync_cookie: 'syncOpsCookie',
 };
 
 module.exports = { methods, METHODS, INNOVATION_KINDS, SUBJECT_KINDS, RANK_TYPES, RANK_FILTERS, TREND_CYCLES, MESSAGE_GROUPS, MESSAGE_MAX, DOUYIN_APP_ID, FAILED_STATUSES, request, send, requireId, str, first, iso, appEffectId, slimInspiration };

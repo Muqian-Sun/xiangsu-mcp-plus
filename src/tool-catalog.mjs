@@ -82,6 +82,7 @@ const SYNONYMS = [
   [/小游戏|游戏制作|游戏包/gu, 'agame_production'],
   [/检测|性能|帧率/gu, 'effect_check run_otsc_check'],
   [/音效|声音|音乐/gu, 'sfx_synth music_search music_apply preview_audio_test'],
+  [/登录态|同步登录|cookie|凭据|凭证/gu, 'pipeline_sync_cookie account_status'],
 ];
 
 const normalize = (value) => value.normalize('NFKC').toLowerCase().replace(/[_\s]+/gu, ' ').trim();

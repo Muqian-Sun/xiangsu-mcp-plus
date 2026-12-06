@@ -1727,6 +1727,16 @@ export function createServer(deps = {}) {
       run: async () => text(await d.platformRequest('/api/agent/refresh', 'POST')),
     },
     {
+      name: 'pipeline_sync_cookie',
+      keywords: '运营平台 登录态 cookie 同步 凭据 凭证 刷新登录 pipeline sync cookie auth',
+      description:
+        'Sync the currently logged-in Xiangsu editor session cookie directly to the local ops platform cookie file (~/.config/xiangsu-ops/cookie, or XIANGSU_OPS_COOKIE_FILE). ' +
+        'Reads the cookie inside an open Xiangsu project window via CookieManager, verifies it live against /cam_api/designer/v1/base, writes it atomically (0600 on macOS/Linux), ' +
+        'and returns only saved_to and expiry without ever exposing raw cookie text.',
+      shape: { ...target },
+      run: community('pipeline_sync_cookie'),
+    },
+    {
       name: 'brief_today',
       keywords: '开工 简报 主攻 方向 brief today',
       description: 'Ops platform morning brief (/api/agent/brief) — read once per session before ideation. Sections: account, changes (ack via changes_ack), focus, tracks, insights, lessons, hits, douyin, hotspots, fresh, tasks. Pass sections to fetch only specific blocks and save context.',
