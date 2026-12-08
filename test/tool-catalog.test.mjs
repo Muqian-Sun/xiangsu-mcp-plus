@@ -35,6 +35,14 @@ test('searchTools ranks exact/prefix/name/description, returns inline params, an
   assert.ok(searchTools(tools, '抠图').tools.some((t) => t.name === 'image_ai_edit'));
   assert.ok(searchTools(tools, '报错').tools.some((t) => t.name === 'get_script_logs'));
   assert.ok(searchTools(tools, '内置组件').tools.some((t) => t.name === 'editor_capabilities'));
+  const v101 = [
+    { name: 'dyeh_ai_assets_tools', description: 'AI assets' },
+    { name: 'get_h5_render_config', description: 'H5 render config' },
+    { name: 'edit_by_dsl', description: 'Scene editing DSL' },
+  ];
+  assert.ok(searchTools(v101, '画面特效预设').tools.some((t) => t.name === 'dyeh_ai_assets_tools'));
+  assert.ok(searchTools(v101, '配文').tools.some((t) => t.name === 'get_h5_render_config'));
+  assert.ok(searchTools(v101, '投票').tools.some((t) => t.name === 'edit_by_dsl'));
   // A compound query typed without spaces still hits spaced keywords.
   const spaced = [{ name: 'douyin_hot_list', description: 'The Douyin hot list', keywords: '抖音 热榜 douyin hot list' }];
   assert.equal(searchTools(spaced, '抖音热榜').tools[0]?.name, 'douyin_hot_list');

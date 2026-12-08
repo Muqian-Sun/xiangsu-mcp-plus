@@ -112,3 +112,53 @@ test('server exposes editor_capabilities tool, xiangsu://capabilities resource, 
   assert.equal(resJson.source, 'cache');
   assert.equal(resJson.menu_total, 2);
 });
+
+test('CapabilityAtlas detects hot editor upgrades dynamically and refreshes into the new version cache', async () => {
+  const dir = tmpdir('xs-atlas-upgrade-');
+  let currentVersion = '10.0.0';
+  const atlas = new CapabilityAtlas({ stateDir: dir, readVersion: () => currentVersion });
+  atlas.recordMenu([{ menu_id: 'ScreenTextJS', name: '2D 文字', path: '2DMenu', kind: 'builtin' }]);
+  assert.equal(atlas.loadSnapshot().source, 'cache');
+  assert.equal(atlas.loadSnapshot().version, '10.0.0');
+
+  // Editor updates in place from 10.0.0 -> 10.0.1 while the MCP server stays alive
+  currentVersion = '10.0.1';
+  assert.equal(atlas.editorVersion, '10.0.1');
+  const stale = atlas.loadSnapshot();
+  assert.equal(stale.source, 'cache_other_version');
+  assert.equal(stale.version, '10.0.0');
+
+  let menuCalls = 0;
+  const server = createServer({
+    atlas,
+    frontApp: async () => null,
+    activateApp: async () => {},
+    listInstances: () => [{ pid: 99 }],
+    official: { listTools: async () => [], status: () => ({ connected: false, tools: 0 }) },
+    callPlugin: async (method) => {
+      if (method === 'menu_list') {
+        menuCalls += 1;
+        return { items: [{ menu_id: 'ScreenTextJS', name: '2D 文字', path: '2DMenu', kind: 'builtin' }, { menu_id: 'Mosaic', name: '马赛克', path: '2DMenu', kind: 'builtin' }] };
+      }
+      if (method === 'library_nav') return { panels: [{ panel_key: 'animation', name: '画面特效' }] };
+      return {};
+    },
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 't-upgrade', version: '0' });
+  await Promise.all([server.connect(a), client.connect(b)]);
+
+  // Auto-refreshes from cache_other_version into capabilities-10.0.1.json once a window exists
+  const refreshed = JSON.parse((await client.callTool({ name: 'editor_capabilities', arguments: {} })).content[0].text);
+  assert.equal(refreshed.source, 'cache');
+  assert.equal(refreshed.editor_version, '10.0.1');
+  assert.equal(refreshed.menu_total, 2);
+  assert.equal(menuCalls, 1);
+  assert.ok(fs.existsSync(atlas.cacheFile('10.0.1')));
+
+  // Subsequent call hits the new 10.0.1 exact cache without calling the plugin again
+  const again = JSON.parse((await client.callTool({ name: 'editor_capabilities', arguments: { query: '马赛克' } })).content[0].text);
+  assert.equal(again.source, 'cache');
+  assert.equal(again.items[0].menu_id, 'Mosaic');
+  assert.equal(menuCalls, 1);
+});

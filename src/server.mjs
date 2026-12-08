@@ -207,7 +207,7 @@ const OFFICIAL_NOTES = {
   list_preview_videos: 'About 70 KB per call; to just pick video names (the videos of preview_frames / makeup_compare) use preview_videos — names per tracking type plus the current video only.',
   upload_workflow_image: 'The image must be an object {"kind": "local_path", "file_path": "<absolute path>"}; a bare path string is rejected (measured 2026-11-09).',
   generate_assets_batch: 'The type field of each assets entry is kind; writing type is rejected (measured 2026-11-09).',
-  get_workflow_capabilities: 'algorithm_list returns baseModelId, algorithm_detail wants algorithm_id — not the same value. This blocked adding an image-generation node on 2026-11-09; no workaround found.',
+  get_workflow_capabilities: 'Pass a baseModelId from algorithm_list (baseModels[]) as algorithm_id in query_mode="algorithm_detail" to read fields, defaults, ports and capability_revision (verified on 10.0.1; lists Seedream image base models only — video nodes use ai_video_node).',
   apply_workflow_patch: 'On validation failure the official error is the whole union-validator dump (tens of KB); the useful part is usually the source / target line. Errors over 4000 chars are truncated, full text saved to a file named in the reply.',
 };
 // Picked: an official error this long is a validator dump (apply_workflow_patch answered tens of KB);
@@ -612,11 +612,24 @@ export function createServer(deps = {}) {
       name: 'ext_status',
       keywords: '状态 排查 插件 窗口 self status plugin',
       description:
-        "Status of this server: official MCP connectivity, the editor plugin install result at startup, and every project window with the XiangsuMcpPlus plugin loaded.\n\n" +
+        "Status of this server: official MCP connectivity, the editor plugin install result (re-checked on call so editor upgrades auto-install into the new version folder), and every project window with the XiangsuMcpPlus plugin loaded.\n\n" +
         'Returns: official (connectivity); plugin_install with action installed (freshly installed) / kept (equal-or-newer plugin already present, untouched) / failed (with error); windows with pid, project path, matching official instance_id, unsaved_changes (null when unreadable), and an editor interface self-check.\n\n' +
         'Call it first when a tool cannot find a window, reports INCOMPATIBLE_EDITOR, or official tools are unreachable. The plugin only takes effect in windows opened after it was installed.',
       shape: {},
       run: async () => {
+        if (typeof d.ensurePlugin === 'function') {
+          let next;
+          try {
+            next = d.ensurePlugin();
+          } catch (e) {
+            next = { action: 'failed', error: String(e?.message ?? e) };
+          }
+          const prev = d.pluginInstall;
+          if (!prev || next.action === 'installed' || next.action !== prev.action || next.plugin_root !== prev.plugin_root || next.error !== prev.error) {
+            d.callLog.write({ event: 'plugin_install', ...next });
+          }
+          d.pluginInstall = next;
+        }
         const official = await d.official.listTools().then(() => d.official.status());
         const ids = new Map((await projects.officialInstances().catch(() => [])).map((i) => [i.pid, i.instance_id]));
         const windows = [];
@@ -2367,17 +2380,17 @@ export function createServer(deps = {}) {
     },
     {
       name: 'editor_capabilities',
-      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 素材 生图 图生视频 风格 算法 建模 骨骼 动作 editor capabilities atlas functions material image video model_3d skeletal_animation',
+      keywords: '内置 能力 地图 组件 菜单 玩法 查能力 素材 生图 图生视频 风格 算法 建模 骨骼 动作 妆容提取 画面特效 预设 editor capabilities atlas functions material image video model_3d skeletal_animation makeup_extract ar_video_overlay visual_effect video_effect_preset',
       annotations: { readOnlyHint: true, openWorldHint: false },
-      description: 'Offline capability map of menus, library panels and AI pipelines. query/category searches play intent; from_functions maps platform labels. ai_profile=material_image|material_video reads live algorithms; model_3d|skeletal_animation reads live profile capabilities, including whether text motion is enabled. ai_query=algorithm_list lists skeletal animation presets; algorithm_id reads exact details. Live results are not cached. Generation uses official dyeh_ai_assets_tools.',
+      description: 'Offline capability map of menus, library panels and AI pipelines. query/category searches play intent; from_functions maps platform labels. ai_profile=material_image|material_video reads live styles; model_3d|skeletal_animation|makeup_extract|ar_video_overlay|visual_effect reads live profile capabilities. ai_query=algorithm_list lists skeletal animation presets; algorithm_id reads details. Live results are not cached. Generation and video_effect_preset lookup use official dyeh_ai_assets_tools.',
       shape: {
         ...target,
         query: z.string().trim().min(1).optional().describe('Keyword or play intent (CN/EN), e.g. 「整蛊」「宠物」「头部分割」「下雪」「涂鸦」.'),
         category: z.string().trim().min(1).optional().describe('Filter by menu group (Face, Body, 2DMenu, 3D, AIEffectMenu, Social, PetEffect, MusicEffect).'),
         from_functions: z.array(z.string().min(1)).min(1).max(30).optional().describe('Platform capability labels from effect_detail.functions / pick_samples to map to editor menu_ids.'),
         refresh: z.boolean().optional().describe('Force refresh from an open editor window into the versioned local cache.'),
-        ai_profile: z.enum(['material_image', 'material_video', 'model_3d', 'skeletal_animation']).optional().describe('Live AI capabilities from a signed-in editor. Material profiles default to algorithm_list; 3D profiles default to profiles. Separate from menu queries.'),
-        ai_query: z.enum(['profiles', 'algorithm_list', 'algorithm_detail']).optional().describe('With ai_profile: profiles reads 3D availability; algorithm_list/detail queries material styles or skeletal animation presets. model_3d has no algorithm catalog.'),
+        ai_profile: z.enum(['material_image', 'material_video', 'model_3d', 'skeletal_animation', 'makeup_extract', 'ar_video_overlay', 'visual_effect']).optional().describe('Live AI capabilities from a signed-in editor. Material profiles default to algorithm_list; other profiles default to profiles. Separate from menu queries.'),
+        ai_query: z.enum(['profiles', 'algorithm_list', 'algorithm_detail']).optional().describe('With ai_profile: profiles reads profile availability/limits; algorithm_list/detail queries material styles or skeletal animation presets. Other profiles have no algorithm catalog.'),
         algorithm_id: z.string().min(1).optional().describe('With ai_profile: read this exact algorithm\'s current fields, defaults, constraints and capability_revision.'),
         page_token: z.string().min(1).optional().describe('Live algorithm list only: pass the exact next_page_token from the previous result.'),
         limit: z.number().int().min(1).max(100).optional().describe('Max menu matches or live algorithm page size (1–100), default 25; not used for algorithm details.'),
@@ -2391,7 +2404,7 @@ export function createServer(deps = {}) {
         }
         if (ai_query !== undefined || algorithm_id !== undefined || page_token !== undefined) throw Error('INVALID_ARGUMENTS: ai_query, algorithm_id and page_token require ai_profile');
         const snap = d.atlas.loadSnapshot();
-        const shouldRefresh = refresh || (snap.source === 'baseline' && d.listInstances().length > 0);
+        const shouldRefresh = refresh || (snap.source !== 'cache' && d.listInstances().length > 0);
         if (shouldRefresh) {
           try {
             const win = await homeWindow({ project_path, instance_id });
@@ -2463,7 +2476,7 @@ export function createServer(deps = {}) {
         ...target,
         graph_id: z.string().min(1).describe('An ai_graph_id from ai_combine_new or the official get_workflow_context.'),
         node_id: z.string().min(1).optional().describe('The video node to edit (a type=Video id in get_workflow_context); omitted, create one.'),
-        model: z.string().min(1).optional().describe('Model display name: 「Seedance 2.0 Mini」, 「Seedance 2.0 Fast」, 「Seedance 2.0」, 「Seedance 2.5」. Creation defaults to Seedance 2.0 Mini; editing without it keeps the model. Unknown: UNKNOWN_VIDEO_MODEL with the options.'),
+        model: z.string().min(1).optional().describe('Model display name, e.g. 「Seedance 2.0 Mini」, 「Seedance 2.0 Fast」, 「Seedance 2.0」, 「Seedance 2.5」, 「Seedance 2.5 Flash」, or motion/singing models (「肢体驱动 M2」, 「照片唱演」, 「肢体驱动 M1」, 「五官驱动」). Creation defaults to Seedance 2.0 Mini; editing without it keeps the model. Unknown: UNKNOWN_VIDEO_MODEL with the current live options.'),
         prompt: z.string().min(1).optional().describe('Prompt: the scene and motion to generate. Required on creation.'),
         duration: z.number().positive().optional().describe('Video duration (s), per model; omitted, the model default (Mini: 10).'),
         aspect_ratio: z.string().min(1).optional().describe('Aspect ratio, e.g. 9:16, 16:9, 1:1; omitted, the model default (9:16).'),
@@ -3599,5 +3612,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(proces
     pluginInstall = { action: 'failed', error: String(e?.message ?? e) };
   }
   callLog.write({ event: 'plugin_install', ...pluginInstall });
-  await createServer({ official, callLog, pluginInstall }).connect(new StdioServerTransport());
+  await createServer({ official, callLog, pluginInstall, ensurePlugin }).connect(new StdioServerTransport());
 }
