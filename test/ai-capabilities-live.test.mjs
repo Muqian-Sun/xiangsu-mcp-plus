@@ -165,3 +165,73 @@ test('MCP graph_params forwards the live component and false value through its p
   assert.equal(list.isError, undefined);
   assert.deepEqual(calls[1], { method: 'graph_params', params: { action: 'inspect', live: true }, projectPath: '/tmp/graph-project' });
 });
+
+test('10.0.1 profile-only AI capabilities (makeup_extract, ar_video_overlay, visual_effect) validate live profiles and fail closed', async (t) => {
+  const profiles = {
+    makeup_extract: { profile_id: 'makeup_extract', parts: ['rest', 'pupil', 'eyepart', 'eyelash', 'lip'], import_policies: ['manual'] },
+    ar_video_overlay: { profile_id: 'ar_video_overlay', parameters: { duration_seconds: { default: 10, min: 4, max: 30 }, with_shadow: { default: false } } },
+    visual_effect: { profile_id: 'visual_effect', parameters: { duration_seconds: { min: 1, max: 10, default: 5 } }, limits: { image: { max_count: 10 }, video: { max_count: 1 } } },
+  };
+  const calls = [];
+  const official = {
+    listTools: async () => [],
+    status: () => ({ connected: true }),
+    callJson: async (name, args) => {
+      if (name === 'list_instances') return { instances: [{ instance_id: '101', generation: '88-1', project_path: '/tmp/p101' }] };
+      calls.push(args);
+      return { ok: true, trace_id: 'tr-101', data: [profiles[args.params.profile_id]] };
+    },
+  };
+  const atlas = new CapabilityAtlas({ stateDir: tmpdir('xs-101-map-'), editorVersion: '10.0.1' });
+  const server = createServer({ atlas, flatTools: true, listInstances: () => [], official, callPlugin: async () => assert.fail('official only') });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'p101-test', version: '1' });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  t.after(() => client.close());
+
+  for (const id of ['makeup_extract', 'ar_video_overlay', 'visual_effect']) {
+    const res = await client.callTool({ name: 'editor_capabilities', arguments: { project_path: '/tmp/p101', ai_profile: id } });
+    assert.equal(res.isError, undefined, id);
+    const body = JSON.parse(res.content[0].text);
+    assert.equal(body.source, 'official_live');
+    assert.equal(body.profile_id, id);
+    assert.equal(body.trace_id, 'tr-101');
+  }
+  assert.deepEqual(calls.map((c) => c.params), [
+    { action: 'capabilities', profile_id: 'makeup_extract', query_mode: 'profiles' },
+    { action: 'capabilities', profile_id: 'ar_video_overlay', query_mode: 'profiles' },
+    { action: 'capabilities', profile_id: 'visual_effect', query_mode: 'profiles' },
+  ]);
+
+  // Catalog queries must be rejected before hitting the editor for profile-only profiles
+  const noCall = { callJson: () => assert.fail('must not reach official MCP') };
+  for (const id of ['makeup_extract', 'ar_video_overlay', 'visual_effect']) {
+    await assert.rejects(readAiCapabilities({ official: noCall, instance_id: '1', profile_id: id, query_mode: 'algorithm_list' }), /INVALID_ARGUMENTS/);
+    await assert.rejects(readAiCapabilities({ official: noCall, instance_id: '1', profile_id: id, algorithm_id: 'x' }), /INVALID_ARGUMENTS/);
+  }
+  await assert.rejects(readAiCapabilities({ official: noCall, instance_id: '1', profile_id: 'nonexistent_profile' }), /INVALID_ARGUMENTS/);
+
+  // Fail-closed on incomplete responses for each new profile
+  for (const [id, bad] of [
+    ['makeup_extract', { profile_id: 'makeup_extract', parts: [] }],
+    ['ar_video_overlay', { profile_id: 'ar_video_overlay' }],
+    ['visual_effect', { profile_id: 'visual_effect', parameters: {} }],
+  ]) {
+    await assert.rejects(
+      readAiCapabilities({ official: { callJson: async () => ({ ok: true, data: [bad] }) }, instance_id: '1', profile_id: id }),
+      /AI_CAPABILITIES_BAD_RESPONSE/,
+      id,
+    );
+  }
+
+  // Offline atlas covers official profiles, video_effect_preset, and vote/social_inheritance mappings
+  const pipelines = atlas.overview().ai_pipelines;
+  for (const id of ['makeup_extract', 'ar_video_overlay', 'visual_effect']) {
+    const p = pipelines.find((x) => x.profile_id === id);
+    assert.ok(p?.tools.includes('dyeh_ai_assets_tools'), id);
+  }
+  assert.ok(pipelines.some((x) => /video_effect_preset/.test(x.note)));
+  const mapped = atlas.fromFunctions(['画面特效预设', '投票']);
+  assert.match(mapped.mappings[0].notes[0], /video_effect_preset/);
+  assert.match(mapped.mappings[1].notes[0], /setup_ability_runtime/);
+});

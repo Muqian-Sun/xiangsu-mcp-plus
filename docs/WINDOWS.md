@@ -163,7 +163,7 @@ npm run check:package -- "$env:TEMP\xs-package-artifacts"
 ```
 
 - `npm test` 不打开真实编辑器。状态、用户数据、安装布局隔离；Mac 跳过真正的 PowerShell/user32 测试，Windows 跳过真正的 sips 测试。Windows 工具发现和调用层隐藏 `project_rename`，`ext_status.unsupported_tools` 明示该差异。
-- `test/fixtures/mac-10.0.0-contract.json` 来自 Mac 的像塑 10.0.0 实现实际运行目录：130 个扩展工具的输入 schema/注解、129 个插件方法。Mac 按独立基线逐项比较，Windows 除去不支持的改名工具后比较；官方动态工具仍由官方服务发现和透传。
+- `test/fixtures/mac-10.0.1-contract.json` 来自 Mac 的像塑 10.0.1 实现实际运行目录：131 个扩展工具的输入 schema/注解、130 个插件方法。Mac 按独立基线逐项比较，Windows 除去不支持的改名工具后比较；官方动态工具仍由官方服务发现和透传。
 - `check:package` 验证真实 npm tarball、全新安装、stdio 握手、两种工具目录模式、PNG，以及实际 npm 0.9.0 升级、防降级、强制重装。删除 npx 缓存后检查稳定插件自己的 ZIP/图片尺寸依赖。需联网，不改真实编辑器配置。
 - CI 配置覆盖 Linux、Mac、Windows，保留包验收。**配置存在不等于远程 CI 已运行。**
 - 新增/修改断言需要负向验证：内存注入生产故障，先证明故障分支确实执行，再确认测试变红，最后重跑正向回归，不改坏真实插件。

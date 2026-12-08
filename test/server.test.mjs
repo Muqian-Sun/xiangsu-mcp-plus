@@ -528,6 +528,48 @@ test('ext_status reports the official connection, the plugin install and each wi
   assert.match(res.windows[1].self_check.error, /unknown method: self_check.*重开工程窗口/);
 });
 
+test('ext_status re-runs ensurePlugin so editor hot upgrades auto-install into the new version folder', async () => {
+  const events = [];
+  const callLog = { write: (e) => events.push(e), call: () => {} };
+  let phase = 0;
+  const results = [
+    { action: 'kept', plugin_root: '/Plugins/v10.0.0/Local', version: '0.11.1', code: '/code' },
+    { action: 'installed', plugin_root: '/Plugins/v10.0.1/Local', version: '0.11.1', code: '/code', requires_window_reopen: true },
+    { action: 'kept', plugin_root: '/Plugins/v10.0.1/Local', version: '0.11.1', code: '/code' },
+  ];
+  const { client } = await connect({
+    official: fakeOfficial(),
+    callLog,
+    pluginInstall: results[0],
+    ensurePlugin: () => {
+      phase += 1;
+      if (phase === 3) throw Error('EDITOR_NOT_FOUND: /missing');
+      return results[phase];
+    },
+    listInstances: () => [],
+    callPlugin: async () => ({}),
+  });
+
+  // First ext_status after editor upgrade installs into v10.0.1
+  const first = JSON.parse((await client.callTool({ name: 'ext_status', arguments: {} })).content[0].text);
+  assert.equal(first.plugin_install.action, 'installed');
+  assert.equal(first.plugin_install.plugin_root, '/Plugins/v10.0.1/Local');
+  assert.equal(first.plugin_install.requires_window_reopen, true);
+
+  // Next call sees kept on v10.0.1
+  const second = JSON.parse((await client.callTool({ name: 'ext_status', arguments: {} })).content[0].text);
+  assert.equal(second.plugin_install.action, 'kept');
+  assert.equal(second.plugin_install.plugin_root, '/Plugins/v10.0.1/Local');
+
+  // If ensurePlugin throws later, ext_status reports failed instead of crashing
+  const third = JSON.parse((await client.callTool({ name: 'ext_status', arguments: {} })).content[0].text);
+  assert.equal(third.plugin_install.action, 'failed');
+  assert.match(third.plugin_install.error, /EDITOR_NOT_FOUND/);
+
+  const entries = events.filter((e) => e.event === 'plugin_install');
+  assert.deepEqual(entries.map((e) => e.action), ['installed', 'kept', 'failed']);
+});
+
 test('a change in the official tool list is pushed to clients', async () => {
   const official = fakeOfficial();
   const { client } = await connect({ official, callPlugin: async () => ({}) });
@@ -702,8 +744,12 @@ test('official tools that trip agents carry a note on what to pass or use instea
   assert.match(note('list_preview_videos'), /preview_videos/);
   assert.match(note('upload_workflow_image'), /\{"kind": "local_path", "file_path"/);
   assert.match(note('generate_assets_batch'), /kind; writing type is rejected/);
-  assert.match(note('get_workflow_capabilities'), /baseModelId[\s\S]*algorithm_id/);
+  assert.match(note('get_workflow_capabilities'), /baseModelId[\s\S]*algorithm_id[\s\S]*algorithm_detail/);
+  assert.doesNotMatch(note('get_workflow_capabilities'), /blocked|not the same value/i);
   assert.match(note('apply_workflow_patch'), /Errors over 4000 chars are truncated/);
+  const videoTool = tools.find((t) => t.name === 'ai_video_node');
+  assert.match(videoTool.inputSchema.properties.model.description, /Seedance 2\.5 Flash/);
+  assert.match(videoTool.inputSchema.properties.model.description, /肢体驱动 M2/);
 });
 
 test('edit_by_dsl refuses set_component properties given as an array before anything reaches the editor', async () => {

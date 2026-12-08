@@ -19,21 +19,30 @@ export const CAPABILITY_INSTRUCTIONS =
   '- 3D: HeadMesh/FaceShapeV2/GSplat, PlaneAR/CeilingPlaneAR/TargetTracking/ARBrush, 9 built-in VFX particles (fire/snow/rain/fog/lightning/explosion/firework/turbulence), portrait/bg lighting, 3D text\n' +
   '- AI (live): face/feature drive, fusion, face styles, age/gender, erasers, expressions (香肠嘴/憋笑/呲牙尬笑/惊呆…)\n' +
   '- Interactive / Social / Pet / Audio: 2D finger drawing, game/checkin leaderboard, countdown, weather/POI/personal card, green screen, PetFaceTracker + Cat/Dog FaceWarpX & segmentation, voice change, Douyin music, karaoke\n' +
-  '- Cloud AI: ai_combine_new/ai_combine_apply, ai_makeup, ar_video, ai_vfx, custom_gan, image_ai_edit. Official dyeh_ai_assets_tools handles model_3d/skeletal_animation. editor_capabilities(ai_profile=...) reads live 3D capabilities or material_image/material_video styles; ai_query="algorithm_list" lists motion presets; algorithm_id reads details. Text motion requires text_enabled=true.\n' +
-  '- Editor 10: project_plan manages plans/facts; agame_production builds/imports games. Discover official schemas first.\n' +
+  '- Cloud AI: ai_combine_new/ai_combine_apply/ai_video_node, ai_makeup, ar_video, ai_vfx, custom_gan, image_ai_edit. Official dyeh_ai_assets_tools handles model_3d, skeletal_animation, material_image, material_video, makeup_extract, ar_video_overlay, visual_effect and query_loki_resources(video_effect_preset); editor_capabilities(ai_profile=...) reads live profiles/styles/presets.\n' +
+  '- Editor 10: project_plan manages plans/facts; agame_production builds/imports games; H5 V3 captions via get_h5_render_config; edit_by_dsl setup_ability_runtime installs vote/social_inheritance.\n' +
   'Map effect_detail.functions via editor_capabilities(from_functions=[...]). Official tools auto-resolve single instance_id and accept project_path.\n' +
   'If tool_search is in your tool list (compact mode), call direct tools normally and reach other tools via tool_search -> tool_describe -> tool_call.';
 
 export const COMPACT_MODE_NOTE = '';
 
+const MATERIAL_PROFILES = new Set(['material_image', 'material_video']);
+const PROFILE_QUERY_PROFILES = new Set(['model_3d', 'skeletal_animation', 'makeup_extract', 'ar_video_overlay', 'visual_effect']);
+const CATALOG_PROFILES = new Set(['material_image', 'material_video', 'skeletal_animation']);
+const ALL_AI_PROFILES = new Set([...MATERIAL_PROFILES, ...PROFILE_QUERY_PROFILES]);
+const isObjectRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
 // Query on every request: algorithm revisions and availability belong to the current account.
 // The public gateway currently sometimes reports has_more without returning a cursor.
 export async function readAiCapabilities({ official, instance_id, profile_id, query_mode, algorithm_id, page_token, limit }) {
-  const threeD = profile_id === 'model_3d' || profile_id === 'skeletal_animation';
-  const mode = query_mode ?? (algorithm_id ? 'algorithm_detail' : threeD ? 'profiles' : 'algorithm_list');
+  if (!ALL_AI_PROFILES.has(profile_id)) throw Error(`INVALID_ARGUMENTS: unknown AI profile ${profile_id}`);
+  const profileDefault = PROFILE_QUERY_PROFILES.has(profile_id);
+  const mode = query_mode ?? (algorithm_id ? 'algorithm_detail' : profileDefault ? 'profiles' : 'algorithm_list');
   if (!['profiles', 'algorithm_list', 'algorithm_detail'].includes(mode)) throw Error('INVALID_ARGUMENTS: unknown AI capability query');
-  if (mode === 'profiles' && (!threeD || algorithm_id !== undefined || page_token !== undefined || limit !== undefined)) throw Error('INVALID_ARGUMENTS: profiles is a 3D capability query without algorithm or paging arguments');
-  if (profile_id === 'model_3d' && mode !== 'profiles') throw Error('INVALID_ARGUMENTS: model_3d has no algorithm catalog');
+  if (mode === 'profiles' && (!profileDefault || algorithm_id !== undefined || page_token !== undefined || limit !== undefined)) {
+    throw Error('INVALID_ARGUMENTS: profiles is a profile-level capability query without algorithm or paging arguments');
+  }
+  if (mode !== 'profiles' && !CATALOG_PROFILES.has(profile_id)) throw Error(`INVALID_ARGUMENTS: ${profile_id} has no algorithm catalog`);
   if ((mode === 'algorithm_detail') !== Boolean(algorithm_id)) throw Error('INVALID_ARGUMENTS: algorithm_detail requires algorithm_id; algorithm_list does not accept it');
   if (mode === 'algorithm_detail' && (page_token !== undefined || limit !== undefined)) throw Error('INVALID_ARGUMENTS: algorithm details do not accept page_token or limit');
   const params = { action: 'capabilities', profile_id, query_mode: mode };
@@ -45,14 +54,29 @@ export async function readAiCapabilities({ official, instance_id, profile_id, qu
   const reply = await official.callJson('dyeh_ai_assets_tools', { instance_id, operation: 'get_dyeh_effect_generation', params });
   if (reply?.ok !== true) throw Error(`AI_CAPABILITIES_FAILED: ${reply?.error?.code || 'UNKNOWN'}: ${reply?.error?.message || 'official capability query failed'}`);
   const data = reply.data;
-  if (threeD) {
-    if (mode === 'profiles') {
-      if (!Array.isArray(data) || data.length !== 1 || data[0]?.profile_id !== profile_id) throw Error('AI_CAPABILITIES_BAD_RESPONSE: expected the requested 3D profile');
-      const profile = data[0];
-      if (profile_id === 'skeletal_animation' && (typeof profile.text_enabled !== 'boolean' || !Array.isArray(profile.parameters?.motion_source))) throw Error('AI_CAPABILITIES_BAD_RESPONSE: missing motion availability');
-      if (profile_id === 'model_3d' && !Array.isArray(profile.parameters?.reference_mode)) throw Error('AI_CAPABILITIES_BAD_RESPONSE: missing model reference modes');
-      return { source: 'official_live', ...profile, ...(reply.trace_id ? { trace_id: reply.trace_id } : {}) };
+  if (mode === 'profiles') {
+    if (!Array.isArray(data) || data.length !== 1 || data[0]?.profile_id !== profile_id) {
+      throw Error(`AI_CAPABILITIES_BAD_RESPONSE: expected the requested ${profile_id} profile`);
     }
+    const profile = data[0];
+    if (profile_id === 'skeletal_animation' && (typeof profile.text_enabled !== 'boolean' || !Array.isArray(profile.parameters?.motion_source))) {
+      throw Error('AI_CAPABILITIES_BAD_RESPONSE: missing motion availability');
+    }
+    if (profile_id === 'model_3d' && !Array.isArray(profile.parameters?.reference_mode)) {
+      throw Error('AI_CAPABILITIES_BAD_RESPONSE: missing model reference modes');
+    }
+    if (profile_id === 'makeup_extract' && (!Array.isArray(profile.parts) || profile.parts.length === 0)) {
+      throw Error('AI_CAPABILITIES_BAD_RESPONSE: missing makeup extract parts');
+    }
+    if (profile_id === 'ar_video_overlay' && !isObjectRecord(profile.parameters)) {
+      throw Error('AI_CAPABILITIES_BAD_RESPONSE: missing AR video overlay parameters');
+    }
+    if (profile_id === 'visual_effect' && (!isObjectRecord(profile.parameters) || !isObjectRecord(profile.limits))) {
+      throw Error('AI_CAPABILITIES_BAD_RESPONSE: missing visual effect parameters or limits');
+    }
+    return { source: 'official_live', ...profile, ...(reply.trace_id ? { trace_id: reply.trace_id } : {}) };
+  }
+  if (profile_id === 'skeletal_animation') {
     if (mode === 'algorithm_detail') {
       if (data?.algorithm_id !== algorithm_id || typeof data.name !== 'string' || data.motion_source !== 'preset' || data.parameters?.preset_motion_id !== algorithm_id || data.parameters?.motion_source !== 'preset') throw Error('AI_CAPABILITIES_BAD_RESPONSE: invalid motion preset detail');
     } else if (!Array.isArray(data?.items) || data.items.some(a => !a?.algorithm_id || typeof a.name !== 'string' || a.motion_source !== 'preset') || new Set(data.items.map(a => a.algorithm_id)).size !== data.items.length) {
@@ -91,6 +115,8 @@ const INTENT_SYNONYMS = [
   [/3d|模型|高斯|点云|动作迁移|骨骼/gu, 'ThreeDModel HeadMesh FaceShapeV2 GSplatEntity model_3d skeletal_animation'],
   [/对话|聊天|识图|点评|配文|LLM|万物识别|识物/gu, 'AIChat AIImageCaption AIObjectLens AIDraw AIVideo Audio_AIMusic'],
   [/花字|歌词|时间轴|关键帧|卡点/gu, 'text_template timeline TimelinePlayer Lyrics'],
+  [/画面特效|特效预设|video_effect|preset/gu, 'visual_effect video_effect_preset query_loki_resources ai_vfx VideoEffect'],
+  [/投票|社交继承/gu, 'setup_ability_runtime EffectVote SocialInheritance'],
 ];
 
 // Built-in baseline taxonomy (mirrors Xiangsu 9.8.3 add-object menu + AI pipelines) used only when
@@ -220,12 +246,13 @@ const BASELINE_MENU = [
 const AI_PIPELINES = [
   { name: '素材广场生图', profile_id: 'material_image', tools: ['dyeh_ai_assets_tools'], note: '实时风格目录、参考图与参数限制；生成一张或四张候选，选定图片后导入图片资源', discover: 'editor_capabilities(ai_profile="material_image"); add algorithm_id for current fields, defaults and limits' },
   { name: '普通图生视频 / 素材视频', profile_id: 'material_video', tools: ['dyeh_ai_assets_tools'], note: '一张图片生成独立视频或循环背景；实时风格与参数来自目录，区别于 AR 抠像贴片', discover: 'editor_capabilities(ai_profile="material_video"); add algorithm_id for current fields, defaults and limits' },
-  { name: 'AI 组合效果（拍照后云端出图/出视频）', tools: ['ai_combine_new', 'ai_video_node', 'ai_combine_apply'], note: '拍照后触发云端工作流，适合人设扮演/AI绘本/图生视频' },
-  { name: 'AI 妆容提取', tools: ['ai_makeup'], note: '参考图提取面部/美瞳/眼/睫毛/唇5层妆容贴图并导入' },
+  { name: 'AI 组合效果（拍照后云端出图/出视频）', tools: ['ai_combine_new', 'ai_video_node', 'ai_combine_apply'], note: '拍照后触发云端工作流，适合人设扮演/AI绘本/图生视频；生图基模查 get_workflow_capabilities，视频/驱动节点用 ai_video_node' },
+  { name: 'AI 妆容提取', profile_id: 'makeup_extract', tools: ['ai_makeup', 'dyeh_ai_assets_tools'], note: '参考图提取面部/美瞳/眼/睫毛/唇5层妆容贴图并导入；官方 makeup_extract 支持免开工程提取预览与按部位导入', discover: 'editor_capabilities(ai_profile="makeup_extract")' },
   { name: 'AI 3D（图片/视频建模）', profile_id: 'model_3d', tools: ['dyeh_ai_assets_tools'], note: '单张图片或单个视频生成模型；视频需要查看主体预览再确认。图生角色仅 can_generate_animation=true 时可接骨骼动画', discover: 'editor_capabilities(ai_profile="model_3d"); official generation inputs.reference_path, parameters.reference_mode=image|video' },
   { name: '3D 骨骼动画（预设/视频/文字动作）', profile_id: 'skeletal_animation', tools: ['dyeh_ai_assets_tools'], note: '本地模型或图生角色 result_id 生成动画；预设动作查实时目录；文字动作只在当前账号 text_enabled=true 时开放', discover: 'editor_capabilities(ai_profile="skeletal_animation"); ai_query="algorithm_list" for presets; add algorithm_id for details' },
-  { name: 'AR 视频贴片', tools: ['ar_video'], note: '主体图/视频生成抠像AR平面动画贴片' },
-  { name: 'AI 画面特效（9.8.3）', tools: ['ai_vfx'], note: '提示词+参考图生成全屏动态画面特效' },
+  { name: 'AR 视频贴片', profile_id: 'ar_video_overlay', tools: ['ar_video', 'dyeh_ai_assets_tools'], note: '主体图/视频生成抠像AR平面动画贴片；官方 ar_video_overlay 支持 replace_results 按 subject_guid 原位替换', discover: 'editor_capabilities(ai_profile="ar_video_overlay")' },
+  { name: 'AI 画面特效', profile_id: 'visual_effect', tools: ['ai_vfx', 'dyeh_ai_assets_tools'], note: '提示词+参考图/视频生成全屏动态画面特效；官方 visual_effect 支持 base_task_id 会话二编与 retry', discover: 'editor_capabilities(ai_profile="visual_effect")' },
+  { name: '内置画面特效预设', tools: ['dyeh_ai_assets_tools', 'edit_by_dsl'], note: 'query_loki_resources(action="list", source="video_effect_preset") 查询官方画面特效预设，通过 VideoEffect 资源 presetLokiId 切换与调参' },
   { name: '自定义实时变脸训练（9.8.3）', tools: ['custom_gan'], note: '单张参考图训练实时变脸/换装/搞怪/表情迁移模型' },
   { name: '图片编辑器 AI（超清/消除/重绘/抠图）', tools: ['image_ai_edit'], note: '离线图片处理，做贴纸/图标/去背景素材' },
 ];
@@ -250,6 +277,7 @@ const FUNCTION_MAPPINGS = [
   { match: /美颜|磨皮|瘦脸|提拉/i, menu_ids: ['SkinSmoothing', 'SmoothFace', 'my_lift'], tool: 'menu_add', note: '内置美容项' },
   { match: /滤镜|调色/i, menu_ids: ['FilterV2'], tool: 'library_search / menu_add', note: '成品滤镜优先 library_search' },
   { match: /后处理|泛光|闪光|模糊|扭曲/i, menu_ids: ['Bloom', 'BlingV2', 'Distort', 'ChromaticAberraion', 'BokehBlur'], tool: 'menu_add', note: '2D 后处理栈' },
+  { match: /画面特效|特效预设|VideoEffect/i, menu_ids: [], tool: 'dyeh_ai_assets_tools / ai_vfx', note: '先查 query_loki_resources(source="video_effect_preset") 内置画面特效预设，不足再用 visual_effect / ai_vfx 生成' },
   { match: /粒子|特效|雪|雨|火|烟花/i, menu_ids: ['obj_visualEffects_vfx_snow', 'obj_visualEffects_vfx_fire', 'obj_visualEffects_vfx_firework', 'obj_visualEffects_vfx_explosion'], tool: 'menu_add / library_search', note: '9 种内置 VFX 粒子 + 素材库粒子成品' },
   { match: /音频|音效|音乐|变声/i, menu_ids: ['Audio_Effect', 'Audio_BGM', 'Audio_DYMusic', 'VoiceChange'], tool: 'menu_add / music_search / sfx_synth', note: '自带音效可 sfx_synth 合成或 music_apply 绑抖音音乐' },
   { match: /涂鸦|画笔/i, menu_ids: ['TwoDFingerDrawingEntity', 'ARBrush', 'BodyBrushEntityConfig'], tool: 'menu_add', note: '手指涂鸦 / AR 画笔' },
@@ -260,6 +288,7 @@ const FUNCTION_MAPPINGS = [
   { match: /排行|打卡|倒计时|天气|POI/i, menu_ids: ['GameRankingListJS', 'CheckinRankingListJS', 'CountDown', 'WeatherCardEntity', 'POIEntityCity'], tool: 'menu_add', note: '内置社交/互动组件' },
   { match: /对话|聊天|识图|配文|识物|万物识别|LLM/i, menu_ids: ['AIChat', 'AIImageCaption', 'AIObjectLens', 'AIDraw', 'AIVideo', 'Audio_AIMusic'], tool: 'menu_add', note: '原生云端 AI 互动组件（运行时联网计费）' },
   { match: /花字|歌词|时间轴|卡点/i, menu_ids: ['TimelinePlayer', 'ScreenTextJS', 'Text3D'], tool: 'text_template / timeline', note: '场景文字模板与时间轴轨道/节拍编辑' },
+  { match: /投票|社交继承/i, menu_ids: [], tool: 'edit_by_dsl', note: '通过 edit_by_dsl 的 setup_ability_runtime(ability="vote"|"social_inheritance") 安装或校验运行时能力' },
 ];
 
 export function readEditorVersion(appRoot) {
@@ -284,11 +313,17 @@ export class CapabilityAtlas {
   constructor({
     stateDir = process.env.XIANGSU_MCP_PLUS_STATE || path.join(os.homedir(), '.xiangsu-mcp-plus'),
     editorVersion,
+    readVersion = () => readEditorVersion(),
     now = () => new Date(),
   } = {}) {
     this.cacheDir = path.join(stateDir, 'cache');
-    this.editorVersion = editorVersion ?? readEditorVersion();
+    this.fixedVersion = editorVersion;
+    this.readVersion = readVersion;
     this.now = now;
+  }
+
+  get editorVersion() {
+    return this.fixedVersion ?? this.readVersion();
   }
 
   cacheFile(ver = this.editorVersion) {

@@ -228,7 +228,7 @@
             "minLength": 1
           },
           "model": {
-            "description": "Model display name: 「Seedance 2.0 Mini」, 「Seedance 2.0 Fast」, 「Seedance 2.0」, 「Seedance 2.5」. Creation defaults to Seedance 2.0 Mini; editing without it keeps the model. Unknown: UNKNOWN_VIDEO_MODEL with the options.",
+            "description": "Model display name, e.g. 「Seedance 2.0 Mini」, 「Seedance 2.0 Fast」, 「Seedance 2.0」, 「Seedance 2.5」, 「Seedance 2.5 Flash」, or motion/singing models (「肢体驱动 M2」, 「照片唱演」, 「肢体驱动 M1」, 「五官驱动」). Creation defaults to Seedance 2.0 Mini; editing without it keeps the model. Unknown: UNKNOWN_VIDEO_MODEL with the current live options.",
             "type": "string",
             "minLength": 1
           },
@@ -1383,17 +1383,20 @@
             "type": "boolean"
           },
           "ai_profile": {
-            "description": "Live AI capabilities from a signed-in editor. Material profiles default to algorithm_list; 3D profiles default to profiles. Separate from menu queries.",
+            "description": "Live AI capabilities from a signed-in editor. Material profiles default to algorithm_list; other profiles default to profiles. Separate from menu queries.",
             "type": "string",
             "enum": [
               "material_image",
               "material_video",
               "model_3d",
-              "skeletal_animation"
+              "skeletal_animation",
+              "makeup_extract",
+              "ar_video_overlay",
+              "visual_effect"
             ]
           },
           "ai_query": {
-            "description": "With ai_profile: profiles reads 3D availability; algorithm_list/detail queries material styles or skeletal animation presets. model_3d has no algorithm catalog.",
+            "description": "With ai_profile: profiles reads profile availability/limits; algorithm_list/detail queries material styles or skeletal animation presets. Other profiles have no algorithm catalog.",
             "type": "string",
             "enum": [
               "profiles",

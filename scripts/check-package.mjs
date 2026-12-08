@@ -85,7 +85,7 @@ try {
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name);
       if (mode === 'flat') {
-        const baseline = read(path.join(root, 'test/fixtures/mac-10.0.0-contract.json'));
+        const baseline = read(path.join(root, 'test/fixtures/mac-10.0.1-contract.json'));
         const actual = tools.map(({ name, inputSchema, outputSchema, annotations }) => ({ name, inputSchema, ...(outputSchema ? { outputSchema } : {}), ...(annotations ? { annotations } : {}) })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
         const expected = process.platform === 'win32' ? structuredClone(baseline.tools.filter((tool) => tool.name !== 'project_rename')) : baseline.tools;
         if (process.platform === 'win32') {
@@ -95,7 +95,7 @@ try {
           vfx.inputSchema.properties.action.description = 'Operation: submit, tasks, or cancel.';
           vfx.inputSchema.properties.task_id.description = 'tasks (optional single) / cancel (required): task_id.';
         }
-        assert.deepEqual(actual, expected, 'Packed tools must preserve the supported editor-10.0.0 contracts');
+        assert.deepEqual(actual, expected, 'Packed tools must preserve the supported editor-10.0.1 contracts');
       }
       for (const name of ['editor_capabilities', 'graph_params', 'managed_scene', 'compile_check', 'playthrough_test', ...(process.platform === 'win32' ? [] : ['project_rename'])]) {
         if (mode === 'flat') assert.ok(names.includes(name), `Missing ${name}`);
