@@ -577,6 +577,20 @@ test('frontApp reads the app in front from lsappinfo and fails on output it cann
   await assert.rejects(frontApp(lsappinfo('ASN:0x0-0x1:\n', 'something else')), /FRONT_APP_UNREADABLE/);
 });
 
+test('frontApp reads the macOS 27.2.1 lsappinfo display format', async () => {
+  const asn = 'ASN:0x0-0xf10f1:';
+  const info = [
+    `[ NULL ]  ${asn} (in front)`,
+    '    bundleID="com.apple.Terminal"',
+    '    bundle path=[ NULL ]',
+    '    executable path=[ NULL ]',
+    '    pid = 51061 !cgsConnection !signalled type=[ NULL ]  flavor=[ NULL ]  Version=[ NULL ]  Arch=!!none',
+    '',
+  ].join('\n');
+  const exec = async (cmd, args) => ({ stdout: args[0] === 'front' ? `${asn}\n` : info });
+  assert.deepEqual(await frontApp(exec), { pid: 51061, bundle_id: 'com.apple.Terminal' });
+});
+
 test('ensureFreeWindow refuses when both windows are taken and lists them', async () => {
   const { d, windows } = world();
   await new Projects(d).ensureFreeWindow();

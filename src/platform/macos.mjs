@@ -10,8 +10,9 @@ export async function frontApp(exec = run) {
   if (!asn.startsWith('ASN:')) return null;
   const { stdout } = await exec('lsappinfo', ['info', '-only', 'pid', '-only', 'bundleid', asn]);
   if (stdout.includes('"pid"=[ NULL ]')) return null;
-  const pid = /"pid"=(\d+)/.exec(stdout);
-  const bundle = /"CFBundleIdentifier"="([^"]+)"/.exec(stdout);
+  // lsappinfo can print display labels even with -only (observed on macOS 27.2.1).
+  const pid = /^[\t ]*(?:"pid"|pid)[\t ]*=[\t ]*(\d+)(?=\s|$)/m.exec(stdout);
+  const bundle = /^[\t ]*(?:"CFBundleIdentifier"|bundleID)[\t ]*=[\t ]*"([^"\r\n]+)"/m.exec(stdout);
   if (!pid || !bundle) throw Error(`FRONT_APP_UNREADABLE: lsappinfo said ${JSON.stringify(stdout)} for ${asn}`);
   return { pid: Number(pid[1]), bundle_id: bundle[1] };
 }
