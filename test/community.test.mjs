@@ -1053,6 +1053,21 @@ test('effects_mine pages by the returned sort key and attaches the latest review
   assert.equal(to('/effectcam/v1/effect_reviews').length, 1);
 });
 
+test('effects_mine gives each works page 60 seconds without widening other community requests', async (t) => {
+  const timeouts = [];
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  const { lib } = setup({
+    'GET /effectcam/v1/artworks': artworks([ART_ONLINE], null),
+    'GET /cam_api/hotspot/v1/rank': ok(HOTSPOTS),
+  });
+  await lib.myEffects({ count: 20 });
+  await lib.rankHotspots({});
+  assert.deepEqual(timeouts, [60000, 15000]);
+});
+
 test('effects_mine reads reviews for test and appeal failures too, from review_nodes when it has records', async () => {
   const { lib, to } = setup({
     'GET /effectcam/v1/artworks': artworks([
