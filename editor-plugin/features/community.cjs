@@ -112,8 +112,11 @@ function keepBigInts(key, value, context) {
   return typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value) ? context.source : value;
 }
 
-// Picked: the app's pages answer within a few seconds; one that has not in 15 s is stuck.
+// Picked: most app pages answer within a few seconds; one that has not in 15 s is stuck.
 const REQUEST_TIMEOUT_MS = 15000;
+// Large creator accounts can have thousands of works. The works page is slower than the other
+// community endpoints on Windows, so give each page longer without widening every request.
+const MY_EFFECTS_TIMEOUT_MS = 60000;
 
 async function request(lib, what, path, opts = {}) {
   let out = await send(lib, what, path, opts);
@@ -1027,7 +1030,7 @@ const methods = {
 
   // The mobile app's 作品 list, newest first. Pages chain through the `sort` key each page returns.
   async myEffects({ cursor, count = 20 } = {}) {
-    const d = await request(this, 'GET_MY_EFFECTS', '/effectcam/v1/artworks', { query: { count, sort: cursor } });
+    const d = await request(this, 'GET_MY_EFFECTS', '/effectcam/v1/artworks', { query: { count, sort: cursor }, timeoutMs: MY_EFFECTS_TIMEOUT_MS });
     const effects = d.effects || [];
     const items = await Promise.all(
       effects.map(async (e) => {
