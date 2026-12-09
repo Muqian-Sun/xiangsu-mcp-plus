@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.11.2（2026-12-09）
+
+- Windows 端改用前台运行模式：移除 `src/platform/windows.ps1` 与 `WindowsHost` 焦点守护机制，冷启动以 `ProcessWindowStyle::Normal` 前台拉起像塑，插件禁用 Windows 静默压窗（热重载旧窗口时自动还原原始窗口方法），工程开关窗返回值省略 `background` 字段并同步工具提示；macOS 原有最小化后台模式与契约保持不变（#88）。
+- 适配像塑 10.0.1 热升级与能力契约：`ext_status` 每次调用自动检测并补装新版本插件目录，`editor_capabilities` 动态识别当前像塑版本并扩展支持全部 7 类官方 AI profile，同步新版 `ai_video_node` 与工作流能力提示（#87）。
+- 延长大作品列表查询超时，避免账号作品较多时读取失败（#86）。
+- 适配 macOS 27.2.1 `lsappinfo` 前台应用输出格式（#85）。
+- 缩短 `server.json` 描述文本以满足 MCP Registry 100 字符上限（#84）。
+
 ## 0.11.1（2026-12-06）
 
 - 新增跨平台 `pipeline_sync_cookie` 工具：在已打开的像塑 10.0.0 工程窗口内直接读取 `CookieManager` 登录态、实连 `/cam_api/designer/v1/base` 验活并原子写入 `~/.config/xiangsu-ops/cookie`（非 Windows 自动设 `0600` 权限，仅返回到期时间，绝不暴露 Cookie 原文）。
