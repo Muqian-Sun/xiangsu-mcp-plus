@@ -307,13 +307,14 @@ const methods = {
     return { types, icon_paths: written, removed, uploaded, project_icons: projectIcons(this, project) };
   },
 
-  // The window opens minimized (see quiet.cjs); the user brings it up from the Dock.
+  // Opens minimized on macOS (see quiet.cjs); opens in the foreground on Windows.
   iconOpen() {
     this.ensureCompatible('icon');
     activeProject(this);
+    const minimized = (this.platform ?? process.platform) !== 'win32';
     return this.withQuietWindows(() => {
       this.mod(M.iconWindow).showIconCreationWindow('tool_bar');
-      return { opened: true, minimized: true };
+      return { opened: true, minimized };
     });
   },
 

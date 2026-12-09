@@ -40,7 +40,7 @@ class Bus {
 }
 
 // A fake editor with one open project and the delivery and music modules.
-function setup({ size = 1000, maxSize = 5000, sameAsTemplate = false, effectIdOk = true, loggedIn = true, remote = 0, perfStatus, perfWindow = true, mobileResponse, iconUploadOk = true } = {}) {
+function setup({ size = 1000, maxSize = 5000, sameAsTemplate = false, effectIdOk = true, loggedIn = true, remote = 0, perfStatus, perfWindow = true, mobileResponse, iconUploadOk = true, platform = 'darwin' } = {}) {
   const projectDir = tmpdir('xs-proj-');
   const instance = tmpdir('xs-inst-');
   const calls = { exportDirs: [], imported: [], exist: [], savedJson: 0, iconWindow: [], iconDepth: [], showPerf: 0, perfDepth: [], cookie: 0, uploaded: [], applied: [], sdkMapping: 0, exportOpts: [], iconDeleted: [], iconSteps: [] };
@@ -217,7 +217,9 @@ function setup({ size = 1000, maxSize = 5000, sameAsTemplate = false, effectIdOk
     if (!(name in modules)) throw Error(`MODULE_NOT_FOUND: ${name}`);
     return modules[name];
   };
-  return { lib: new Library(mod), calls, projectDir, instance, business, modules, marked };
+  const lib = new Library(mod);
+  lib.platform = platform;
+  return { lib, calls, projectDir, instance, business, modules, marked };
 }
 
 const leftovers = (instance) => fs.readdirSync(instance);
@@ -265,11 +267,16 @@ test('icon_set fails when the upload does not go through and keeps no uri of the
   assert.deepEqual(JSON.parse(JSON.stringify(saved[1])), { 0: {}, 1: {} });
 });
 
-test('icon_open opens the icon creation window', async () => {
+test('icon_open opens the icon creation window minimized on macOS and in the foreground on Windows', async () => {
   const { lib, calls } = setup();
   assert.deepEqual(await lib.iconOpen(), { opened: true, minimized: true });
   assert.deepEqual(calls.iconWindow, ['tool_bar']);
-  assert.deepEqual(calls.iconDepth, [1], 'opened with windows kept off screen');
+  assert.deepEqual(calls.iconDepth, [1], 'opened with windows kept off screen on macOS');
+  assert.equal(quietDepth(), 0);
+  const win = setup({ platform: 'win32' });
+  assert.deepEqual(await win.lib.iconOpen(), { opened: true, minimized: false });
+  assert.deepEqual(win.calls.iconWindow, ['tool_bar']);
+  assert.deepEqual(win.calls.iconDepth, [0], 'opened in the foreground on Windows');
   assert.equal(quietDepth(), 0);
 });
 
@@ -362,6 +369,14 @@ test('effect_check opens the 特效检测 window, listening first, and maps the 
   assert.equal(quietDepth(), 0);
   assert.deepEqual(done.calls.exportDirs, [], 'no local export');
   assert.equal(globalThis.App._windows.filter((w) => w.constructor.name === 'DYEHPerfTestWebWindow' && !w.isClosed).length, 1);
+});
+
+test('effect_check runs in the foreground on Windows without entering quiet mode', async () => {
+  const done = setup({ perfStatus: 3, platform: 'win32' });
+  const out = await done.lib.effectCheck({ timeout_ms: 1000 });
+  assert.equal(out.finished, true);
+  assert.deepEqual(done.calls.perfDepth, [0]);
+  assert.equal(quietDepth(), 0);
 });
 
 test('effect_check leaves a window still checking at its timeout, and the next call closes it first', async () => {

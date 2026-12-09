@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createCanvas } from '@napi-rs/canvas';
 import platform from '../src/platform/shared.mjs';
-import { startTimes, WindowsHost } from '../src/platform/windows.mjs';
+import { startTimes } from '../src/platform/windows.mjs';
 import { builtin, editorFfmpeg, editorFfprobe } from '../src/editorres.mjs';
 import { editorPluginRoot } from '../src/plugininstall.mjs';
 
@@ -41,10 +41,6 @@ try {
     const started = startTimes([process.pid]).get(process.pid);
     if (!Number.isFinite(started) || started <= 0 || started > Date.now()) throw Error('PROCESS_START_UNPARSED');
     return { pid: process.pid, started_at: started };
-  });
-  await check('user32 foreground helper (read only)', async () => {
-    const host = new WindowsHost();
-    try { return await host.request('front'); } finally { host.close(); }
   });
 } finally {
   report.passed = report.checks.every(c => c.ok);

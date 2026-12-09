@@ -28,7 +28,10 @@ test('Windows omits the unusable rename transaction from discovery and calls', a
     listInstances: () => [],
     callPlugin: async (method) => { pluginCalls.push(method); throw Error('VFX_IMPORT_FORWARDED'); },
     official: {
-      listTools: async () => [{ name: 'project_rename', description: 'unexpected official collision', inputSchema: { type: 'object' } }],
+      listTools: async () => [
+        { name: 'project_rename', description: 'unexpected official collision', inputSchema: { type: 'object' } },
+        { name: 'get_scene_view', description: 'Scene view', inputSchema: { type: 'object' } },
+      ],
       status: () => ({ connected: true }),
       callTool: async (name) => { forwarded.push(name); throw Error('RENAME_FORWARDED'); },
     },
@@ -58,7 +61,17 @@ test('Windows omits the unusable rename transaction from discovery and calls', a
   const status = JSON.parse((await client.callTool({ name: 'ext_status', arguments: {} })).content[0].text);
   assert.deepEqual(status.unsupported_tools, ['project_rename']);
   const open = JSON.parse((await client.callTool({ name: 'tool_describe', arguments: { name: 'project_open' } })).content[0].text);
-  assert.match(open.description, /Windows may briefly activate it/);
+  assert.match(open.description, /opens in the foreground \(not minimized/);
+  assert.doesNotMatch(open.description, /focus_kept_on|Windows may briefly activate|minimized in the Dock/);
+  const iconOpen = JSON.parse((await client.callTool({ name: 'tool_describe', arguments: { name: 'icon_open' } })).content[0].text);
+  assert.match(iconOpen.description, /in the foreground/);
+  assert.doesNotMatch(iconOpen.description, /Dock|Minimized/);
+  const effectCheck = JSON.parse((await client.callTool({ name: 'tool_describe', arguments: { name: 'effect_check' } })).content[0].text);
+  assert.match(effectCheck.description, /detection window in the foreground/);
+  assert.doesNotMatch(effectCheck.description, /minimized, no focus/);
+  const sceneView = JSON.parse((await client.callTool({ name: 'tool_describe', arguments: { name: 'get_scene_view' } })).content[0].text);
+  assert.match(sceneView.description, /Refused while the project window is minimized or hidden/);
+  assert.doesNotMatch(sceneView.description, /always minimized to the Dock/);
   const vfx = JSON.parse((await client.callTool({ name: 'tool_describe', arguments: { name: 'ai_vfx' } })).content[0].text);
   assert.deepEqual(vfx.inputSchema.properties.action.enum, ['submit', 'tasks', 'cancel']);
   assert.doesNotMatch(vfx.description, /action=import/);
