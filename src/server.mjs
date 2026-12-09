@@ -192,6 +192,8 @@ const QUIET_TEXT =
   'The window opens minimized in the Dock — no loading window, no focus (background.focus_kept_on names the app that kept focus while it opened); clicked in the Dock, it becomes a normal window. While minimized: capture_preview / preview_frames shoot the render output, get_scene_view refuses with an explanation, interact_by_dsl screenshots come back black.';
 const SCENE_VIEW_REFUSED =
   'SCENE_VIEW_NOT_DRAWN: 这个工程窗口最小化在程序坞里（MCP 打开的窗口都不上屏），最小化的窗口不绘制场景视图，get_scene_view 只能拍到一片纯色，所以没有调用。看效果用 capture_preview / preview_frames，看结构和对象用 scene_tree / get_scene / inspect_many；确实要场景视图截图，请用户从程序坞点开这个窗口后再调用。';
+const SCENE_VIEW_REFUSED_WINDOWS =
+  'SCENE_VIEW_NOT_DRAWN: 这个工程窗口当前最小化或不可见，最小化的窗口不绘制场景视图，get_scene_view 只能拍到一片纯色，所以没有调用。看效果用 capture_preview / preview_frames，看结构和对象用 scene_tree / get_scene / inspect_many；确实要场景视图截图，请先在任务栏还原这个窗口后再调用。';
 
 const OFFICIAL_NOTES = {
   capture_preview:
@@ -602,10 +604,11 @@ export function createServer(deps = {}) {
 
   // The editor 10.0.0 Windows rename IPC has no usable prepare receipt and does not rename
   // a closed disposable project. Keep the Mac transaction; do not advertise it on Windows.
-  const unsupportedOwnTools = (d.platform ?? process.platform) === 'win32' ? new Set(['project_rename']) : new Set();
-  const windowsVfxImportUnavailable = (d.platform ?? process.platform) === 'win32';
-  const quietText = (d.platform ?? process.platform) === 'win32'
-    ? 'The window opens minimized. Windows may briefly activate it or deny restoring the previous foreground window; background.focus_kept_on names the last observed non-editor app, and background.focus_error reports an unresolved denial. While minimized: capture_preview / preview_frames shoot the render output, get_scene_view refuses with an explanation, interact_by_dsl screenshots come back black.'
+  const isWindows = (d.platform ?? process.platform) === 'win32';
+  const unsupportedOwnTools = isWindows ? new Set(['project_rename']) : new Set();
+  const windowsVfxImportUnavailable = isWindows;
+  const quietText = isWindows
+    ? 'The window opens in the foreground (not minimized; focus is not restored to the previous app). If the window is manually minimized later: capture_preview / preview_frames shoot the render output, get_scene_view refuses with an explanation, and interact_by_dsl screenshots come back black.'
     : QUIET_TEXT;
   const tools = [
     {
@@ -1294,7 +1297,9 @@ export function createServer(deps = {}) {
     {
       name: 'icon_open',
       keywords: '图标制作 窗口 icon window',
-      description: "Open the editor 「图标制作」 icon window (official icon templates, text templates, AI icons) for the user to pick and adjust in. Minimized to the Dock, no focus — tell the user to open it from the Dock.",
+      description: isWindows
+        ? 'Open the editor 「图标制作」 icon window (official icon templates, text templates, AI icons) in the foreground for the user to pick and adjust in.'
+        : "Open the editor 「图标制作」 icon window (official icon templates, text templates, AI icons) for the user to pick and adjust in. Minimized to the Dock, no focus — tell the user to open it from the Dock.",
       shape: { ...target },
       run: async ({ project_path, instance_id }) => {
         const projectPath = await projects.resolveProjectPath({ project_path, instance_id });
@@ -1304,7 +1309,10 @@ export function createServer(deps = {}) {
     {
       name: 'effect_check',
       keywords: '特效检测 云端检测 check',
-      description: 'Run effect detection — the toolbar 「特效检测」: opens the detection window (minimized, no focus), which uploads the package for cloud detection (not publishing) and waits for passed / not_passed / needs_optimization / failed.\n\n' +
+      description:
+        (isWindows
+          ? 'Run effect detection — the toolbar 「特效检测」: opens the detection window in the foreground, which uploads the package for cloud detection (not publishing) and waits for passed / not_passed / needs_optimization / failed.\n\n'
+          : 'Run effect detection — the toolbar 「特效检测」: opens the detection window (minimized, no focus), which uploads the package for cloud detection (not publishing) and waits for passed / not_passed / needs_optimization / failed.\n\n') +
         'With a verdict the page details come back: verdict (the page conclusion, e.g. 「检测通过」 / 「特效不通过」), checks (per-check results; size and frame rate carry figures: value, limit, pass — frame rate split android/ios; failing items carry the page advice, or advice_unavailable) — then the window closes (window_closed=true); unreadable details keep the window and return details_error.\n\n' +
         'Past timeout_ms: reply timeout, the window keeps detecting. A stale detection window is closed first (closed_previous) so windows never pile up.',
       shape: { ...target, timeout_ms: z.number().int().min(10000).max(1800000).optional().describe('How long to wait at most, default 300000 (5 minutes).') },
@@ -3321,7 +3329,7 @@ export function createServer(deps = {}) {
     get_scene_view: async (args) => {
       const projectPath = await officialTarget(args.instance_id);
       const win = projectPath ? await d.callPlugin('preview_window', {}, { projectPath, timeoutMs: 5000 }) : null;
-      if (win && !win.visible) return failure(SCENE_VIEW_REFUSED);
+      if (win && !win.visible) return failure(isWindows ? SCENE_VIEW_REFUSED_WINDOWS : SCENE_VIEW_REFUSED);
       return d.official.callTool('get_scene_view', args);
     },
     // Since 9.8.1 the official screenshot photographs the window's preview area, which is black while
@@ -3442,8 +3450,11 @@ export function createServer(deps = {}) {
       ...(t.annotations ? { annotations: t.annotations } : {}),
     };
   };
+  const officialNotes = isWindows
+    ? { ...OFFICIAL_NOTES, get_scene_view: 'Refused while the project window is minimized or hidden: a minimized window does not draw its scene view — the shot would be one flat colour.' }
+    : OFFICIAL_NOTES;
   const officialDefinition = (t, { hintNames } = {}) => {
-    let description = Object.hasOwn(OFFICIAL_NOTES, t.name) ? `${t.description || ''}\n\n（xiangsu-mcp-plus）${OFFICIAL_NOTES[t.name]}` : t.description || '';
+    let description = Object.hasOwn(officialNotes, t.name) ? `${t.description || ''}\n\n（xiangsu-mcp-plus）${officialNotes[t.name]}` : t.description || '';
     if (hintNames) description = withHiddenToolHints(description, { self: t.name, knownNames: hintNames });
     return { ...t, description };
   };

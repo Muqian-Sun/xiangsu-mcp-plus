@@ -476,51 +476,6 @@ test('an open reports a focus watch that broke, with the window open minimized',
   assert.equal(out.background.focus_error, 'FOCUS_NOT_RETURNED: lsappinfo gone');
 });
 
-test('a transient Windows foreground denial keeps watching until the original app is restored', async () => {
-  const { d } = world();
-  const activate = d.activateApp;
-  let attempts = 0;
-  d.activateApp = async (app) => {
-    if (++attempts === 1) throw Error('WINDOWS_FOREGROUND_DENIED: simulated refusal');
-    return activate(app);
-  };
-  const out = await new Projects(d).open({ path: project() });
-  assert.deepEqual({ attempts, background: out.background }, {
-    attempts: 2,
-    background: { minimized: true, focus_kept_on: 'com.todesktop.cursor' },
-  });
-});
-
-test('a persistent Windows foreground denial stays visible in the result', async () => {
-  const { d } = world();
-  d.activateApp = async () => { throw Error('WINDOWS_FOREGROUND_DENIED: persistent refusal'); };
-  const out = await new Projects(d).open({ path: project() });
-  assert.equal(out.background.focus_error, 'FOCUS_NOT_RETURNED: WINDOWS_FOREGROUND_DENIED: persistent refusal');
-});
-
-test('a Windows foreground denial is cleared after another app becomes the foreground', async () => {
-  const terminal = { pid: 1, bundle_id: 'terminal' };
-  const mind = { pid: 2, bundle_id: 'mindcenter' };
-  const { d } = world({ owner: terminal });
-  const call = d.callPlugin;
-  let front = terminal, denials = 0, mindSeen = 0;
-  d.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 1)));
-  d.frontApp = async () => { if (front === mind) mindSeen++; return front; };
-  d.callPlugin = async (method, params, opts) => {
-    if (method === 'project_launch') front = EDITOR;
-    return call(method, params, opts);
-  };
-  d.activateApp = async () => {
-    denials++;
-    front = mind;
-    throw Error('WINDOWS_FOREGROUND_DENIED: simulated refusal');
-  };
-  const out = await new Projects(d).open({ path: project() });
-  assert.equal(denials, 1, 'the foreground activation actually failed');
-  assert.ok(mindSeen > 0, 'the watcher observed the new non-editor foreground');
-  assert.deepEqual(out.background, { minimized: true, focus_kept_on: 'mindcenter' });
-});
-
 test('an open with no editor window marks the project before starting 像塑', async () => {
   const { d, windows, marks } = world();
   windows.clear();
@@ -598,28 +553,53 @@ test('ensureFreeWindow refuses when both windows are taken and lists them', asyn
   await assert.rejects(new Projects(d).ensureFreeWindow(), /WINDOW_LIMIT: all 2 project windows .*in use \(100 .*S16 \| 200 \/proj\/B\)/);
 });
 
-test('Windows cold open starts the editor then launches through its idle plugin window', async () => {
-  const owner = { pid: 1, hwnd: '101', exe_path: 'C:\\Tools\\client.exe' };
-  const { d, windows, calls, marks } = world({ owner });
+test('Windows cold open starts the editor in the foreground without quiet marks or focus helpers', async () => {
+  const { d, windows, calls, marks } = world({ shown: { visible: true, minimized: false, window: true } });
   d.platform = 'win32'; windows.clear();
+  d.frontApp = async () => { throw Error('UNEXPECTED_FRONT_APP'); };
+  d.activateApp = async () => { throw Error('UNEXPECTED_ACTIVATE_APP'); };
   d.openWithApp = async file => { calls.push(['windows-start', file]); windows.set(700, null); };
   const dir = project(), result = await new Projects(d).open({ path: dir });
-  assert.equal(result.pid, 200);
-  assert.equal(result.instance_id, '2');
-  assert.equal(result.background.minimized, true);
-  assert.equal(result.background.focus_kept_on, owner.exe_path);
+  assert.deepEqual(result, { already_open: false, pid: 200, project_path: dir, instance_id: '2' });
+  assert.equal(Object.hasOwn(result, 'background'), false);
   assert.deepEqual(calls.find(c => c[0] === 'windows-start'), ['windows-start', path.join(dir, 'effect.dyehpj')]);
   const launch = calls.find(c => c[1] === 'project_launch');
   assert.deepEqual(launch.slice(2), [{ operation: 'openLocal', path: dir }, { pid: 700 }]);
-  assert.ok(marks[0]?.expires_at > Date.now(), 'the new project is marked before the native launch');
+  assert.deepEqual(marks, [null], 'Windows does not write quiet marks');
   assert.equal(fs.existsSync(quietMarkFile(dir)), false);
 });
 
-test('Windows cold open reports a missing idle plugin and removes the quiet mark', async () => {
-  const { d, windows, calls } = world(); d.platform = 'win32'; windows.clear(); d.openTimeoutMs = 0;
+test('Windows cold open reports a missing idle plugin without leaving a quiet mark', async () => {
+  const { d, windows, calls } = world({ shown: { visible: true, minimized: false, window: true } });
+  d.platform = 'win32'; windows.clear(); d.openTimeoutMs = 0;
+  d.frontApp = async () => { throw Error('UNEXPECTED_FRONT_APP'); };
+  d.activateApp = async () => { throw Error('UNEXPECTED_ACTIVATE_APP'); };
   d.openWithApp = async file => calls.push(['windows-start', file]);
   const dir = project();
   await assert.rejects(new Projects(d).open({ path: dir }), /EDITOR_BOOTSTRAP_TIMEOUT/);
   assert.equal(fs.existsSync(quietMarkFile(dir)), false);
   assert.equal(calls.some(c => c[1] === 'project_launch'), false);
+});
+
+test('Windows create, close and keepingFocus run in the foreground without touching focus', async () => {
+  const { d, marks } = world({ shown: { visible: true, minimized: false, window: true } });
+  d.platform = 'win32';
+  const sleeps = [];
+  d.sleep = async (ms) => { sleeps.push(ms); };
+  d.frontApp = async () => { throw Error('UNEXPECTED_FRONT_APP'); };
+  d.activateApp = async () => { throw Error('UNEXPECTED_ACTIVATE_APP'); };
+  const projects = new Projects(d);
+  const target = path.join(tmp(), 'WinProj');
+  const created = await projects.create({ path: target });
+  assert.deepEqual(created, { pid: 201, instance_id: '2', project_path: target });
+  assert.equal(Object.hasOwn(created, 'background'), false);
+  assert.deepEqual(marks, [null]);
+  assert.equal(fs.existsSync(quietMarkFile(QUIET_NEW_PROJECT)), false);
+  sleeps.length = 0;
+  const kept = await projects.keepingFocus(async () => ({ opened: true }));
+  assert.deepEqual(kept, { value: { opened: true }, kept_on: null, error: null });
+  assert.deepEqual(sleeps, [], 'Windows does not wait FOCUS_TAIL_MS');
+  const closed = await projects.close({ instance_id: '2', discard_changes: true });
+  assert.equal(closed.closed, true);
+  assert.equal(projects.spawnWatch, undefined, 'Windows does not watch focus after close');
 });

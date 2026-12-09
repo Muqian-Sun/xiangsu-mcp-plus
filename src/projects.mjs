@@ -113,9 +113,11 @@ export class Projects {
     if (!ok) throw Error(`SCENE_NOT_READY: window ${pid} did not finish loading its scene`);
   }
 
-  // A window the MCP server opened is shown minimized once its project has loaded (see the plugin's
-  // quiet.cjs).
-  async waitMinimized(pid) {
+  usesBackground() {
+    return (this.d.platform ?? process.platform) !== 'win32';
+  }
+
+  async waitShown(pid) {
     const win = await waitFor(
       async () => {
         const w = await this.d.callPlugin('preview_window', {}, { pid, timeoutMs: 5000 });
@@ -124,6 +126,13 @@ export class Projects {
       { timeoutMs: this.d.openTimeoutMs, sleep: this.d.sleep },
     );
     if (!win) throw Error(`WINDOW_SHOW_TIMEOUT: window ${pid} loaded the project but never showed its window`);
+    return win;
+  }
+
+  // A window the MCP server opened on macOS is shown minimized once its project has loaded (see the plugin's
+  // quiet.cjs).
+  async waitMinimized(pid) {
+    const win = await this.waitShown(pid);
     if (!win.minimized) throw Error(`WINDOW_IN_FRONT: window ${pid} has the project open in front; its plugin does not keep windows off screen (close the idle 像塑 windows started before the plugin update, or restart 像塑)`);
   }
 
@@ -137,8 +146,8 @@ export class Projects {
     return () => fs.rmSync(file, { force: true });
   }
 
-  // Whenever a 像塑 process takes the focus it goes back to the last other app in front, which is not
-  // the one in front at the start when the user switched apps meanwhile.
+  // Whenever a 像塑 process takes the focus on macOS it goes back to the last other app in front,
+  // which is not the one in front at the start when the user switched apps meanwhile.
   keepFocus(owner) {
     let stopped = false;
     const state = { owner, error: null };
@@ -146,17 +155,9 @@ export class Projects {
       while (!stopped) {
         const front = await this.d.frontApp();
         if (front && isEditorApp(front)) {
-          try {
-            await this.d.activateApp(state.owner);
-            state.error = null;
-          } catch (e) {
-            state.error = e;
-            if (!String(e.message).startsWith('WINDOWS_FOREGROUND_DENIED')) throw e;
-          }
+          await this.d.activateApp(state.owner);
         } else if (front) {
           state.owner = front;
-          // A later non-editor foreground makes an earlier Windows activation denial stale.
-          if (state.error && String(state.error.message).startsWith('WINDOWS_FOREGROUND_DENIED')) state.error = null;
         }
         await this.d.sleep(FOCUS_POLL_MS);
       }
@@ -170,10 +171,11 @@ export class Projects {
     };
   }
 
-  // Runs fn with the focus kept off 像塑: taking over a project and showing a window activate the
-  // window process even when the plugin keeps the window off screen. Nothing is watched when 像塑
-  // itself is in front, where the user is working in it.
+  // Runs fn with the focus kept off 像塑 on macOS: taking over a project and showing a window activate
+  // the window process even when the plugin keeps the window off screen. Nothing is watched on Windows
+  // (foreground mode) or when 像塑 itself is in front on macOS.
   async keepingFocus(fn) {
+    if (!this.usesBackground()) return { value: await fn(), kept_on: null, error: null };
     const owner = await this.d.frontApp();
     const stop = owner && !isEditorApp(owner) ? this.keepFocus(owner) : null;
     let value;
@@ -187,8 +189,16 @@ export class Projects {
     return { value, kept_on: focus ? appKey(focus.owner) : null, error: focus && focus.error ? `FOCUS_NOT_RETURNED: ${focus.error.message}` : null };
   }
 
-  // Opens a project window that stays minimized, with the focus kept off 像塑.
-  async openQuietly(key, launchIt, find) {
+  // Opens a project window: in the foreground on Windows, or minimized with focus kept off 像塑 on macOS.
+  async openWindow(key, launchIt, find) {
+    if (!this.usesBackground()) {
+      await launchIt();
+      const w = await waitFor(find, { timeoutMs: this.d.openTimeoutMs, sleep: this.d.sleep });
+      if (!w) return null;
+      await this.waitReady(w.pid);
+      await this.waitShown(w.pid);
+      return { window: w };
+    }
     const unmark = this.markQuiet(key);
     let got;
     try {
@@ -220,7 +230,7 @@ export class Projects {
     if (!windows.length && (template_id !== undefined || activity !== undefined)) throw Error('NO_EDITOR_WINDOW: open any project window first; template and task launches go through an open editor window');
     const launch = template_id === undefined ? { operation: 'openLocal', path: abs } : { operation: 'openTemplate', path: abs, template_id };
     if (activity !== undefined) launch.activity = activity;
-    const opened = await this.openQuietly(
+    const opened = await this.openWindow(
       abs,
       async () => {
         if (windows.length) return this.launch(windows[0].pid, launch);
@@ -237,7 +247,7 @@ export class Projects {
     );
     if (!opened) throw Error(`OPEN_TIMEOUT: ${abs} did not finish opening; 像塑 may be showing a dialog (e.g. version upgrade) that needs a click`);
     const w = opened.window;
-    return { already_open: false, pid: w.pid, project_path: w.project_path, instance_id: await this.instanceIdForPid(w.pid, this.d.instanceTimeoutMs), background: opened.background };
+    return { already_open: false, pid: w.pid, project_path: w.project_path, instance_id: await this.instanceIdForPid(w.pid, this.d.instanceTimeoutMs), ...(opened.background ? { background: opened.background } : {}) };
   }
 
   // A new, never saved project window (像塑 keeps it under ProjectCreatedTmp until it is saved).
@@ -245,13 +255,13 @@ export class Projects {
     const windows = await this.windows();
     if (!windows.length) throw Error('NO_EDITOR_WINDOW: open any project first; new projects are created through an open editor window');
     const seen = new Set(windows.map((w) => `${w.pid}|${w.project_path}`));
-    const opened = await this.openQuietly(
+    const opened = await this.openWindow(
       QUIET_NEW_PROJECT,
       () => this.launch(windows[0].pid, { operation: 'createNew' }),
       async () => (await this.windows()).find((x) => !seen.has(`${x.pid}|${x.project_path}`) && x.project_path && isTempProject(x.project_path)),
     );
     if (!opened) throw Error('NEW_PROJECT_TIMEOUT: no new project window appeared');
-    return { ...opened.window, background: opened.background };
+    return { ...opened.window, ...(opened.background ? { background: opened.background } : {}) };
   }
 
   async create({ path: target }) {
@@ -264,7 +274,7 @@ export class Projects {
     if (saved.save_status !== 'succeeded') throw Error(`SAVE_FAILED: ${JSON.stringify(saved)}`);
     const moved = await waitFor(async () => (await this.windows()).find((x) => x.pid === w.pid && samePath(x.project_path, abs)), { timeoutMs: this.d.saveTimeoutMs, sleep: this.d.sleep });
     if (!moved) throw Error(`SAVE_NOT_APPLIED: window ${w.pid} still shows ${w.project_path}`);
-    return { pid: w.pid, instance_id, project_path: abs, background: w.background };
+    return { pid: w.pid, instance_id, project_path: abs, ...(w.background ? { background: w.background } : {}) };
   }
 
   // Measured on 9.8.3: about 4 s after a window closes the home process starts an idle window process in
@@ -309,8 +319,9 @@ export class Projects {
     const { windows, hits } = found;
     if (hits.length !== 1) throw Error(projectPath ? `NO_UNIQUE_WINDOW for ${projectPath}: ${hits.length} matches` : `AMBIGUOUS_INSTANCE: ${windows.length} windows; pass project_path or instance_id`);
     const { pid } = hits[0];
-    const owner = await this.d.frontApp();
-    const before = new Set(this.d.listInstances().map((s) => s.pid));
+    const watch = this.usesBackground();
+    const owner = watch ? await this.d.frontApp() : null;
+    const before = watch ? new Set(this.d.listInstances().map((s) => s.pid)) : null;
     const res = await this.d.callPlugin('project_close', { discard_changes: !!args.discard_changes }, { pid });
     const gone = await waitFor(() => !this.d.listInstances().some((s) => s.pid === pid), { timeoutMs: this.d.closeTimeoutMs, sleep: this.d.sleep });
     if (!gone) throw Error(`CLOSE_TIMEOUT: window ${pid} is still running`);

@@ -54,7 +54,7 @@ Cursor 等客户端使用同一 JSON：
 - `editor_capabilities`：查内置组件、AI 能力与当前账号可用模型。
 - `tool_search` → `tool_describe` → `tool_call`：发现并调用其他工具；支持原生延迟加载的客户端会直接看到完整工具。
 
-多个工程同时打开时传 `project_path` 或 `instance_id`。MCP 打开的窗口默认最小化，截图和录屏仍可运行；像塑最多同时开两个工程窗口。
+多个工程同时打开时传 `project_path` 或 `instance_id`。macOS 上 MCP 打开的窗口默认最小化，Windows 上默认前台打开，截图和录屏均可运行；像塑最多同时开两个工程窗口。
 
 ## 更新
 

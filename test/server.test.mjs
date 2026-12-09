@@ -822,7 +822,7 @@ function focusWatch() {
   };
 }
 
-test('icon_open, effect_check, submit_prepare and submit_confirm run with the focus watched, and say when the watch broke', async () => {
+test('icon_open, effect_check, submit_prepare and submit_confirm run with the focus watched on macOS, and without focus control on Windows', async () => {
   for (const [name, args] of [
     ['icon_open', {}],
     ['effect_check', {}],
@@ -835,15 +835,26 @@ test('icon_open, effect_check, submit_prepare and submit_confirm run with the fo
       focus.steal();
       return { tool: method };
     };
-    const { client } = await connect({ official: fakeOfficial(), callPlugin, frontApp: focus.frontApp, activateApp: focus.activateApp, sleep: async () => {} });
+    const { client } = await connect({ platform: 'darwin', official: fakeOfficial(), callPlugin, frontApp: focus.frontApp, activateApp: focus.activateApp, sleep: async () => {} });
     const out = JSON.parse((await client.callTool({ name, arguments: { project_path: '/proj/A', ...args } })).content[0].text);
     assert.equal(out.tool, name);
     assert.equal(out.focus_error, undefined, name);
     assert.ok(focus.log.includes('activate com.todesktop.cursor'), name);
     let reads = 0;
-    const broken = (await connect({ official: fakeOfficial(), callPlugin, frontApp: async () => (++reads === 2 ? Promise.reject(Error('lsappinfo gone')) : focus.frontApp()), activateApp: focus.activateApp, sleep: async () => {} })).client;
+    const broken = (await connect({ platform: 'darwin', official: fakeOfficial(), callPlugin, frontApp: async () => (++reads === 2 ? Promise.reject(Error('lsappinfo gone')) : focus.frontApp()), activateApp: focus.activateApp, sleep: async () => {} })).client;
     const out2 = JSON.parse((await broken.callTool({ name, arguments: { project_path: '/proj/A', ...args } })).content[0].text);
     assert.equal(out2.focus_error, 'FOCUS_NOT_RETURNED: lsappinfo gone', name);
+    const win = (await connect({
+      platform: 'win32',
+      official: fakeOfficial(),
+      callPlugin,
+      frontApp: async () => { throw Error('UNEXPECTED_FRONT_APP'); },
+      activateApp: async () => { throw Error('UNEXPECTED_ACTIVATE_APP'); },
+      sleep: async () => {},
+    })).client;
+    const outWin = JSON.parse((await win.callTool({ name, arguments: { project_path: '/proj/A', ...args } })).content[0].text);
+    assert.equal(outWin.tool, name);
+    assert.equal(outWin.focus_error, undefined, name);
   }
 });
 
@@ -852,14 +863,23 @@ test('get_scene_view is refused for a minimized window and forwarded for one on 
   let visible = false;
   const official = fakeOfficial({ call: async (name) => (order.push(`official ${name}`), { content: [] }) });
   const callPlugin = async (method, params, opts) => (order.push(`${method} ${opts.projectPath}`), { visible, minimized: !visible, window: true });
-  const { client } = await connect({ official, callPlugin, sleep: async () => {} });
+  const { client } = await connect({ platform: 'darwin', official, callPlugin, sleep: async () => {} });
   const refused = await client.callTool({ name: 'get_scene_view', arguments: { instance_id: '1' } });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /^SCENE_VIEW_NOT_DRAWN: .*capture_preview.*程序坞点开/);
   assert.deepEqual(order, ['preview_window /proj/A']);
   order.length = 0;
+  const winClient = (await connect({ platform: 'win32', official, callPlugin, sleep: async () => {} })).client;
+  const refusedWin = await winClient.callTool({ name: 'get_scene_view', arguments: { instance_id: '1' } });
+  assert.equal(refusedWin.isError, true);
+  assert.match(refusedWin.content[0].text, /^SCENE_VIEW_NOT_DRAWN: .*capture_preview.*任务栏还原/);
+  assert.doesNotMatch(refusedWin.content[0].text, /程序坞|MCP 打开的窗口都不上屏/);
+  order.length = 0;
   visible = true;
   await client.callTool({ name: 'get_scene_view', arguments: {} });
+  assert.deepEqual(order, ['preview_window /proj/A', 'official get_scene_view']);
+  order.length = 0;
+  await winClient.callTool({ name: 'get_scene_view', arguments: {} });
   assert.deepEqual(order, ['preview_window /proj/A', 'official get_scene_view']);
   order.length = 0;
   official.callJson = async () => ({ instances: [{ instance_id: '1', generation: '100-1', project_path: '/proj/A' }, { instance_id: '2', generation: '200-1', project_path: '/proj/B' }] });

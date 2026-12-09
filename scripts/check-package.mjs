@@ -52,7 +52,7 @@ try {
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', work], root));
   const files = packed.files.map((f) => f.path);
   assert.equal(packed.version, pkg.version);
-  for (const file of ['src/server.mjs', 'scripts/install.mjs', 'install.sh', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'src/platform/windows.mjs', 'src/platform/windows.ps1', 'src/platform/macos.mjs', 'editor-plugin/platform.cjs', 'editor-plugin/features/archive.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
+  for (const file of ['src/server.mjs', 'scripts/install.mjs', 'install.sh', 'editor-plugin/runtime.cjs', 'editor-plugin/features/playthrough.cjs', 'src/platform/windows.mjs', 'src/platform/macos.mjs', 'editor-plugin/platform.cjs', 'editor-plugin/features/archive.cjs', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md']) assert.ok(files.includes(file), `Missing ${file}`);
   for (const file of files) assert.ok(['src/', 'editor-plugin/'].some((prefix) => file.startsWith(prefix)) || ['package.json', 'scripts/install.mjs', 'install.sh', 'CHANGELOG.md', 'server.json', 'LICENSE', 'README.md'].includes(file), `Unexpected published file ${file}`);
   report.tarball = path.join(work, packed.filename);
   report.file_count = files.length;

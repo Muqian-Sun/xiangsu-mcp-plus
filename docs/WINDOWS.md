@@ -4,6 +4,7 @@
 
 ## 当前支持边界
 
+- Windows 窗口均在前台正常打开与运行（不最小化启动、不在插件内压后台、不做 user32 焦点守护/恢复）；macOS 保持原有最小化后台模式。
 - Windows 隐藏 `project_rename`：原生 prepare 无有效回执，真实目录没有改名。工具目录、搜索全分页、描述及直接调用均已真机核对。
 - Windows 画面 VFX 生成与预览成功；导入只写入序列帧资源、场景仍为空，原生返回“导入回执需要核验”。Windows 不提供 `ai_vfx.import`；已部分导入的任务不要重复追加。Mac 保留其原入口。
 - 12 月 4 日核心实测通过：素材库搜索与 package 应用，作品下载、打开、场景读取与清理，账号运营查询和 AI 历史，美妆五层贴图导入与场景读回，图片 AI 抠图、消除、重绘；超分实际返回 JPEG，已修复按字节识别并保存真正 PNG。手机预览已由用户扫码确认能正常播放。
@@ -162,13 +163,13 @@ npm test
 npm run check:package -- "$env:TEMP\xs-package-artifacts"
 ```
 
-- `npm test` 不打开真实编辑器。状态、用户数据、安装布局隔离；Mac 跳过真正的 PowerShell/user32 测试，Windows 跳过真正的 sips 测试。Windows 工具发现和调用层隐藏 `project_rename`，`ext_status.unsupported_tools` 明示该差异。
+- `npm test` 不打开真实编辑器。状态、用户数据、安装布局隔离；Mac 跳过真正的 PowerShell 测试，Windows 跳过真正的 sips 测试。Windows 工具发现和调用层隐藏 `project_rename`，`ext_status.unsupported_tools` 明示该差异。
 - `test/fixtures/mac-10.0.1-contract.json` 来自 Mac 的像塑 10.0.1 实现实际运行目录：131 个扩展工具的输入 schema/注解、130 个插件方法。Mac 按独立基线逐项比较，Windows 除去不支持的改名工具后比较；官方动态工具仍由官方服务发现和透传。
 - `check:package` 验证真实 npm tarball、全新安装、stdio 握手、两种工具目录模式、PNG，以及实际 npm 0.9.0 升级、防降级、强制重装。删除 npx 缓存后检查稳定插件自己的 ZIP/图片尺寸依赖。需联网，不改真实编辑器配置。
 - CI 配置覆盖 Linux、Mac、Windows，保留包验收。**配置存在不等于远程 CI 已运行。**
 - 新增/修改断言需要负向验证：内存注入生产故障，先证明故障分支确实执行，再确认测试变红，最后重跑正向回归，不改坏真实插件。
 
-`check:windows` 只是原生环境预检，不是全功能验收。它检查安装/版本/插件目录、H5 脚本、Python/uv、FFmpeg/FFprobe、原生 canvas、CIM 进程时间、前台窗口读取；只写报告和 PNG，不安装插件、不启动工程、不切前台。缺项逐项报错并非零退出，不静默跳过。
+`check:windows` 只是原生环境预检，不是全功能验收。它检查安装/版本/插件目录、H5 脚本、Python/uv、FFmpeg/FFprobe、原生 canvas、CIM 进程时间；只写报告和 PNG，不安装插件、不启动工程、不切前台。缺项逐项报错并非零退出，不静默跳过。
 
 ## Windows 真机通过判据
 
@@ -176,7 +177,7 @@ npm run check:package -- "$env:TEMP\xs-package-artifacts"
 
 | 功能族 | 通过判据 |
 | --- | --- |
-| 进程、窗口、焦点 | 冷启动出现空闲插件窗口后能开本地工程；已有窗口能开第二个工程；新建、保存、关闭、窗口数量限制正确。前台属于其他应用或用户中途切应用时能归还焦点；系统拒绝激活时明确返回 focus_error。 |
+| 进程、窗口 | 冷启动前台拉起像塑并出现空闲插件窗口后能开本地工程；已有窗口能开第二个工程；新建、保存、关闭、窗口数量限制正确；工程与交付窗口均正常前台显示，不触发焦点守护。 |
 | 官方 MCP、场景 | 工具可发现；project_path、instance_id、默认单窗口选目标正确；读取、DSL 编辑、参数更新、保存不串窗口。Windows 路径别名不绕过已打开工程保护。 |
 | 受管场景 | 受管创建/编辑/删除有效，显式 GUID 不串对象。Windows 10.0.0 不暴露原生改名事务工具。 |
 | 布局 | managed_scene 布局快照读到原生坐标；用预先摆好的界内/越界对象验证诊断，确认只读、不改场景。 |

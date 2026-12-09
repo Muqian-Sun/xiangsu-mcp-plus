@@ -1,12 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
-import { fileURLToPath } from 'node:url';
 import shared from '../src/platform/shared.mjs';
 import { isEditorApp, appKey } from '../src/platform/index.mjs';
-import { startTimes, WindowsHost, activateApp } from '../src/platform/windows.mjs';
+import { startTimes, openWithApp, frontApp, activateApp } from '../src/platform/windows.mjs';
 import fs from 'node:fs';
 import './tmp.mjs';
 
@@ -47,11 +44,9 @@ test('resource, user-data and path identity rules preserve native Windows paths 
   assert.equal(shared.pathIdentity('D:\\Projects\\Demo\\..\\工程', { platform: 'win32', realpath: missing }), 'd:\\projects\\工程');
   assert.equal(shared.pathIdentity('alias', { platform: 'win32', realpath: () => 'D:\\Projects\\REAL' }), 'd:\\projects\\real');
   assert.equal(shared.psString("D:\\用户's files"), "'D:\\用户''s files'");
-  assert.equal(isEditorApp({ editor: true, exe_path: EXE }), true);
   assert.equal(isEditorApp({ bundle_id: 'com.ies.dyeh.orionkit' }), true);
   assert.equal(isEditorApp({ bundle_id: 'com.ies.dyeh-not-editor' }), false);
-  assert.equal(appKey({ exe_path: EXE, hwnd: '123' }), EXE);
-  assert.equal(appKey({ hwnd: '123' }), 'hwnd:123');
+  assert.equal(appKey({ bundle_id: 'com.todesktop.cursor' }), 'com.todesktop.cursor');
 });
 
 test('Windows process lookup keeps zero, one and multiple results as arrays and rejects invalid records', () => {
@@ -66,106 +61,11 @@ test('Windows process lookup keeps zero, one and multiple results as arrays and 
   for (const output of ['{}', '[{"pid":99,"started_at":1}]', '[{"pid":7,"started_at":"1"}]', '[{"pid":7,"started_at":1},{"pid":7,"started_at":2}]']) assert.throws(() => startTimes([7], () => output), /PROCESS_START_UNPARSED/);
 });
 
-function helper(t) {
-  const children = [];
-  const host = new WindowsHost({ spawnImpl(exe, args, options) {
-    const child = new EventEmitter();
-    Object.assign(child, { exe, args, options, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), requests: [], killed: false });
-    child.kill = () => { child.killed = true; };
-    child.stdin.on('data', bytes => child.requests.push(JSON.parse(bytes.toString())));
-    children.push(child);
-    return child;
-  } });
-  t.after(() => {
-    host.close();
-    for (const child of children) { child.stdout.end(); child.stdin.end(); child.stderr.end(); }
-  });
-  const reply = (child, request, value) => child.stdout.write(JSON.stringify({ id: request.id, value }) + '\n');
-  return { host, children, reply };
-}
-
-test('Windows helper multiplexes JSON over one hidden process and reports OS errors', async t => {
-  const { host, children, reply } = helper(t);
-  const first = host.request('front');
-  const app = { pid: 4, hwnd: '123', exe_path: "D:\\用户's files\\editor.exe" };
-  const second = activateApp(app, host.request.bind(host));
-  const child = children[0];
-  assert.equal(children.length, 1);
-  assert.equal(child.options.windowsHide, true);
-  assert.equal(child.args.at(-1), fileURLToPath(new URL('../src/platform/windows.ps1', import.meta.url)));
-  assert.deepEqual(child.requests.map(({ operation }) => operation), ['front', 'activate']);
-  assert.deepEqual(child.requests[1].app, app);
-  reply(child, child.requests[1], { activated: true });
-  reply(child, child.requests[0], null);
-  assert.deepEqual(await Promise.all([first, second]), [null, { activated: true }]);
-  const failed = host.request('activate');
-  const rejected = assert.rejects(failed, /WINDOWS_FOREGROUND_DENIED/);
-  child.stdout.write(JSON.stringify({ id: child.requests.at(-1).id, error: 'WINDOWS_FOREGROUND_DENIED' }) + '\n');
-  await rejected;
-});
-
-test('closing the helper rejects unfinished calls immediately and a delayed old exit cannot cancel its replacement', async t => {
-  const before = process.listenerCount('exit');
-  const { host, children, reply } = helper(t);
-  const oldCall = host.request('front');
-  const oldRejected = assert.rejects(oldCall, /WINDOWS_HOST_CLOSED/);
-  const old = children[0];
-  host.close();
-  assert.equal(old.killed, true);
-  await oldRejected;
-  assert.equal(process.listenerCount('exit'), before);
-  const freshCall = host.request('front');
-  const fresh = children[1];
-  old.emit('exit', 1);
-  reply(fresh, fresh.requests[0], { pid: 8, hwnd: '88' });
-  assert.deepEqual(await freshCall, { pid: 8, hwnd: '88' });
-});
-
-test('helper crashes reject callers with stderr and remove the process exit listener before a restart', async t => {
-  const before = process.listenerCount('exit');
-  const { host, children, reply } = helper(t);
-  const crashed = host.request('front');
-  const rejected = assert.rejects(crashed, /WINDOWS_HOST_EXITED: 1: fixture crash/);
-  children[0].stderr.write('fixture crash');
-  children[0].emit('exit', 1);
-  await rejected;
-  assert.equal(process.listenerCount('exit'), before);
-  const fresh = host.request('front');
-  reply(children[1], children[1].requests[0], null);
-  assert.equal(await fresh, null);
-});
-
-test('invalid helper output is rejected rather than crashing the MCP server', async t => {
-  const { host, children } = helper(t);
-  for (const line of ['not JSON', 'null', '{"id":1}']) {
-    const pending = host.request('front');
-    const rejected = assert.rejects(pending, /WINDOWS_HOST_BAD_REPLY/);
-    const child = children.at(-1);
-    child.stdout.write(line + '\n');
-    await rejected;
-    assert.equal(child.killed, true);
-  }
-});
-
-test('a helper that stops replying times out every caller and is killed', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { host, children } = helper(t);
-  const first = assert.rejects(host.request('front'), /WINDOWS_HOST_TIMEOUT: front/);
-  const second = assert.rejects(host.request('activate'), /WINDOWS_HOST_TIMEOUT: front/);
-  t.mock.timers.tick(15000);
-  await Promise.all([first, second]);
-  assert.equal(children[0].killed, true);
-});
-
-test('native Windows PowerShell reads one live process and runs the foreground helper', { skip: process.platform !== 'win32' && 'requires Windows PowerShell and user32.dll' }, async t => {
+test('native Windows PowerShell reads one live process creation time', { skip: process.platform !== 'win32' && 'requires Windows PowerShell' }, () => {
   const now = Date.now();
   const started = startTimes([process.pid]);
   assert.equal(started.size, 1);
   assert.ok(started.get(process.pid) > 0 && started.get(process.pid) <= now);
-  const host = new WindowsHost();
-  t.after(() => host.close());
-  const front = await host.request('front');
-  assert.ok(front === null || (Number.isSafeInteger(front.pid) && typeof front.hwnd === 'string'));
 });
 
 
@@ -206,16 +106,27 @@ test('PowerShell invocation uses an absolute system executable and preserves Uni
   }
 });
 
-test('Windows launch and foreground adapters use the detected executable and exact product boundary', async t => {
-  const { openWithApp, frontApp } = await import('../src/platform/windows.mjs');
-  t.mock.method(shared, 'appRoot', () => ROOT);
-  t.mock.method(fs, 'existsSync', existing(RESOURCES, EXE));
-  let launch;
-  assert.deepEqual(await openWithApp('D:\\工程\\effect.dyehpj', async (operation, args) => { launch = { operation, args }; return { started: true }; }), { started: true });
-  assert.deepEqual(launch, { operation: 'start', args: { exe: EXE } });
-  const app = { pid: 12, hwnd: '44', exe_path: EXE.toUpperCase() };
-  assert.deepEqual(await frontApp(async () => app), { ...app, editor: true });
-  const outside = { ...app, exe_path: ROOT + '-other\\Douyin AR.exe' };
-  assert.equal((await frontApp(async () => outside)).editor, false);
-  assert.equal(await frontApp(async () => null), null);
+test('Windows launch starts the detected executable in the foreground and disables focus helpers', async t => {
+  const quotedRoot = "D:\\用户's 应用\\Douyin AR";
+  const quotedResources = path.win32.join(quotedRoot, 'Resources');
+  const quotedExe = path.win32.join(quotedRoot, 'electron', 'Douyin AR.exe');
+  t.mock.method(shared, 'appRoot', () => quotedRoot);
+  t.mock.method(fs, 'existsSync', existing(quotedResources, quotedExe));
+  let script;
+  const started = await openWithApp('D:\\工程\\effect.dyehpj', (cmd) => {
+    script = cmd;
+    return '{"started":true,"pid":4321}';
+  });
+  assert.deepEqual(started, { started: true, pid: 4321 });
+  assert.ok(script.includes(`$info.FileName = ${shared.psString(quotedExe)}`));
+  assert.ok(script.includes('$info.UseShellExecute = $true'));
+  assert.ok(script.includes('$info.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Normal'));
+  assert.doesNotMatch(script, /Minimized/);
+  assert.deepEqual(await openWithApp('D:\\工程\\effect.dyehpj', () => '{"started":true,"pid":null}'), { started: true, pid: null });
+  await assert.rejects(openWithApp('D:\\工程\\effect.dyehpj', () => 'not-json'), /WINDOWS_LAUNCH_UNPARSED/);
+  for (const bad of ['{}', '{"started":false,"pid":1}', '{"started":true,"pid":0}', '{"started":true,"pid":"7"}']) {
+    await assert.rejects(openWithApp('D:\\工程\\effect.dyehpj', () => bad), /WINDOWS_LAUNCH_FAILED/);
+  }
+  await assert.rejects(frontApp(), /WINDOWS_FOREGROUND_MODE/);
+  await assert.rejects(activateApp({ pid: 1 }), /WINDOWS_FOREGROUND_MODE/);
 });
