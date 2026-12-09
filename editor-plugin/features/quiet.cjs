@@ -1,10 +1,11 @@
 'use strict';
-// Keeps 像塑 off the screen for everything the MCP server does: windows the plugin opens for a tool,
-// and every window of a project the server opened, stay minimized and never take the focus.
-// Measured on 9.8.1 and 9.8.3: a window process comes to the front whenever it shows a window for the
-// first time, and the editor focuses its edit window and activates the app once a project has loaded.
-// (Taking over a project activates the process too, before any window shows; the MCP server hands the
-// focus back for that.)
+// Keeps 像塑 off the screen on macOS for everything the MCP server does: windows the plugin opens
+// for a tool, and every window of a project the server opened, stay minimized and never take the
+// focus. Windows runs in the foreground instead (no window suppression).
+// Measured on 9.8.1 and 9.8.3 (macOS): a window process comes to the front whenever it shows a
+// window for the first time, and the editor focuses its edit window and activates the app once a
+// project has loaded. (Taking over a project activates the process too, before any window shows;
+// the MCP server hands the focus back for that.)
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -46,6 +47,23 @@ function markValid(key) {
 // that open windows are running.
 const STATE = Symbol.for('xiangsu-mcp-plus.quiet');
 const state = () => (globalThis[STATE] ||= { originals: null, marked: false, toolDepth: 0 });
+const quietEnabled = (lib) => (lib?.platform ?? process.platform) !== 'win32';
+
+function restoreQuietWindows(lib, s) {
+  const o = s.originals;
+  s.marked = false;
+  s.toolDepth = 0;
+  if (!o) return false;
+  const { Window } = lib.mod(M.orionui);
+  const W = Window.prototype;
+  W.show = o.show;
+  if (o.focus) Object.defineProperty(W, 'focus', o.focus);
+  for (const k of ['requestActive', 'raise', 'bringToTop']) W[k] = o[k];
+  const app = globalThis.OrionApplication && globalThis.OrionApplication.App;
+  if (app) Object.getPrototypeOf(app).activate = o.activate;
+  s.originals = null;
+  return true;
+}
 
 function editWindow(lib) {
   return lib.mod(M.editWindow).EditWindowController.getInstance().getWindow();
@@ -62,6 +80,7 @@ const methods = {
   // Windows stay off screen while a tool call opens one, and in a window process holding a project the MCP server opened for as long as its edit window is not
   // on screen: once the user brings it up from the Dock, the editor behaves as it always does.
   quietNow() {
+    if (!quietEnabled(this)) return false;
     const s = state();
     if (s.toolDepth > 0) return true;
     if (!s.marked) {
@@ -82,13 +101,16 @@ const methods = {
   // window) are left hidden. Anything that fails here leaves the editor's own behaviour, so a window
   // may then come up in front.
   installQuietWindows() {
+    const s = state();
+    if (!quietEnabled(this)) {
+      return restoreQuietWindows(this, s) ? { installed: false, restored: true } : { installed: false };
+    }
     this.ensureCompatible('quietWindows');
     const app = globalThis.OrionApplication && globalThis.OrionApplication.App;
     if (!app || typeof app.activate !== 'function') throw Error('INCOMPATIBLE_EDITOR: missing OrionApplication.App.activate');
     const { Window, WindowStyle } = this.mod(M.orionui);
     const W = Window.prototype;
     const AppProto = Object.getPrototypeOf(app);
-    const s = state();
     const focus = Object.getOwnPropertyDescriptor(W, 'focus');
     const o = (s.originals ||= {
       show: W.show,
@@ -131,8 +153,9 @@ const methods = {
     return { installed: true };
   },
 
-  // Runs fn with every window this process shows kept off screen; tool calls that open windows use it.
+  // Runs fn with every window this process shows kept off screen on macOS; pass-through on Windows.
   async withQuietWindows(fn) {
+    if (!quietEnabled(this)) return await fn();
     const s = state();
     s.toolDepth += 1;
     try {

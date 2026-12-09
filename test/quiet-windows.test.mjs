@@ -15,7 +15,7 @@ const STYLE = { WindowCustomize: 1, ButtonMin: 2, ButtonClose: 8, FixedSize: 16,
 // A fake editor with the window behaviour measured on 9.8.3: windows share Window.prototype's show,
 // showMinimized, focus and friends (WebWindow overrides show and calls super), the app activates
 // through its prototype, and showWindow shows the edit window, focuses it and activates the app.
-function editor() {
+function editor({ platform = 'darwin' } = {}) {
   delete globalThis[STATE];
   const log = [];
   class Window {
@@ -101,6 +101,7 @@ function editor() {
     [M.editWindow]: { EditWindowController },
   };
   e.lib = new Library((id) => e.modules[id]);
+  e.lib.platform = platform;
   // What loading a project does: a progress window, then the edit window.
   e.load = async () => {
     new Window('progress', STYLE.WindowCustomize | STYLE.Borderless | STYLE.FixedSize).show();
@@ -220,7 +221,9 @@ test('windows a tool opens stay minimized while it runs, in any window process',
 test('a library reload wraps the editor originals again rather than the previous wrappers', async () => {
   const e = editor();
   e.lib.installQuietWindows();
-  new Library((id) => e.modules[id]).installQuietWindows();
+  const reloaded = new Library((id) => e.modules[id]);
+  reloaded.platform = 'darwin';
+  reloaded.installQuietWindows();
   e.project = { path: project() };
   await e.load();
   assert.deepEqual(e.log, FRONT);
@@ -238,7 +241,9 @@ test('a library reload wraps the editor originals again rather than the previous
   assert.equal(n, 1, 'one wrapper, not one per load');
   const w = editor();
   w.lib.installQuietWindows();
-  new Library((id) => w.modules[id]).installQuietWindows();
+  const reloaded2 = new Library((id) => w.modules[id]);
+  reloaded2.platform = 'darwin';
+  reloaded2.installQuietWindows();
   w.project = { path: project() };
   mark(w.project.path);
   await w.load();
@@ -266,7 +271,7 @@ test('a window without a minimize button gets one, so it goes to the Dock instea
 
 
 
-test('the runtime installs the quiet windows whenever it loads the library', async () => {
+test('the runtime installs the quiet windows whenever it loads the library on macOS, and stays foreground on Windows', async () => {
   const { Runtime } = require('../editor-plugin/runtime.cjs');
   const e = editor();
   globalThis.orion = e.modules;
@@ -278,7 +283,59 @@ test('the runtime installs the quiet windows whenever it loads the library', asy
   } finally {
     delete globalThis.orion;
   }
-  assert.deepEqual(e.log, ['progress stays hidden', 'edit minimized']);
+  assert.deepEqual(e.log, process.platform === 'win32' ? FRONT : ['progress stays hidden', 'edit minimized']);
+});
+
+test('Windows runs in the foreground: installQuietWindows does not wrap windows and withQuietWindows is a pass-through', async () => {
+  const e = editor({ platform: 'win32' });
+  const origShow = e.Window.prototype.show;
+  const origActivate = Object.getPrototypeOf(globalThis.OrionApplication.App).activate;
+  assert.deepEqual(e.lib.installQuietWindows(), { installed: false });
+  assert.equal(e.Window.prototype.show, origShow);
+  assert.equal(Object.getPrototypeOf(globalThis.OrionApplication.App).activate, origActivate);
+  e.project = { path: project() };
+  mark(e.project.path);
+  assert.equal(e.lib.quietNow(), false);
+  await e.load();
+  assert.deepEqual(e.log, FRONT);
+  e.log.length = 0;
+  const out = await e.lib.withQuietWindows(async () => {
+    assert.equal(globalThis[STATE].toolDepth, 0);
+    assert.equal(e.lib.quietNow(), false);
+    const dialog = new e.WebWindow('submit');
+    dialog.show();
+    dialog.focus = true;
+    globalThis.OrionApplication.App.activate();
+    return 'ok';
+  });
+  assert.equal(out, 'ok');
+  assert.deepEqual(e.log, ['submit show', 'submit focus', 'activate']);
+});
+
+test('Windows hot reload restores previously installed quiet wrappers to foreground originals', async () => {
+  const e = editor({ platform: 'darwin' });
+  const origShow = e.Window.prototype.show;
+  const origFocus = Object.getOwnPropertyDescriptor(e.Window.prototype, 'focus');
+  const origRequestActive = e.Window.prototype.requestActive;
+  const origRaise = e.Window.prototype.raise;
+  const origBringToTop = e.Window.prototype.bringToTop;
+  const origActivate = Object.getPrototypeOf(globalThis.OrionApplication.App).activate;
+  assert.deepEqual(e.lib.installQuietWindows(), { installed: true });
+  assert.notEqual(e.Window.prototype.show, origShow);
+  const winLib = new Library((id) => e.modules[id]);
+  winLib.platform = 'win32';
+  assert.deepEqual(winLib.installQuietWindows(), { installed: false, restored: true });
+  assert.equal(e.Window.prototype.show, origShow);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(e.Window.prototype, 'focus'), origFocus);
+  assert.equal(e.Window.prototype.requestActive, origRequestActive);
+  assert.equal(e.Window.prototype.raise, origRaise);
+  assert.equal(e.Window.prototype.bringToTop, origBringToTop);
+  assert.equal(Object.getPrototypeOf(globalThis.OrionApplication.App).activate, origActivate);
+  assert.equal(globalThis[STATE].originals, null);
+  e.project = { path: project() };
+  mark(e.project.path);
+  await e.load();
+  assert.deepEqual(e.log, FRONT);
 });
 
 test('installing refuses an editor without the functions it wraps', () => {

@@ -301,7 +301,7 @@ const quietDepth = () => globalThis[Symbol.for('xiangsu-mcp-plus.quiet')]?.toolD
 // editor's windows are), bridged the way the real webview and JS bridge are: scripts go in through
 // evaluateJavascript, answers come back as orionJSB:// queries. `effects(n)` answers the n-th (from 0)
 // my_effects lookup with the account's newest effects.
-function editor(page, { windowName = 'DYEHEffectSubmissionWindow', left = [], closes = true, effects = () => [], projectZipBytes = 1000, exportError, zipError, loseConfirmReply = false, closeAfterPress = false } = {}) {
+function editor(page, { windowName = 'DYEHEffectSubmissionWindow', left = [], closes = true, effects = () => [], projectZipBytes = 1000, exportError, zipError, loseConfirmReply = false, closeAfterPress = false, platform = 'darwin' } = {}) {
   const depths = [];
   const business = new Bus();
   const legacy = new Bus();
@@ -363,6 +363,7 @@ function editor(page, { windowName = 'DYEHEffectSubmissionWindow', left = [], cl
     if (!(n in modules)) throw Error(`MODULE_NOT_FOUND: ${n}`);
     return modules[n];
   });
+  lib.platform = platform;
   lib.submitChecks = async () => ({ ok: true, issues: [] });
   const lookups = [];
   lib.myEffects = async (args) => ({ items: effects(lookups.push(args) - 1) });
@@ -383,6 +384,11 @@ test('submit_prepare fills every step, reads it back and stops on 提交审核 o
   assert.deepEqual(out.filled, { icons: { female: true, male: true }, name: '测试特效名', trigger_hint: '张嘴试试', camera: '后置' });
   assert.deepEqual(out.bindings, { inspiration: '国风古风花钿妆', task: '征集最新自拍玩法' });
   assert.deepEqual(out.other_sections, []);
+  const win = editor(fakePage({ trickle: true, configAt: 120 }), { platform: 'win32' });
+  const winOut = await win.lib.submitPrepare(fill);
+  assert.equal(winOut.opened, true);
+  assert.deepEqual(win.depths, [0], 'Windows opens the submit window in the foreground');
+  assert.equal(quietDepth(), 0);
   assert.equal(out.review.name, '测试特效名', 'typed after the name config arrived, so it survived');
   assert.deepEqual(out.review.checks, ['包体积检测通过', '性能检测通过'], 'waited for the checks');
   assert.equal(out.review.submit_enabled, true);
